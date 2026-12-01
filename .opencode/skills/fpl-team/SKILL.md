@@ -13,11 +13,11 @@ every step every time.
 - `fpl_status` - current and next gameweek, and the deadline. Say both.
 - If no entry id is configured, tell the user how to set it (`FPL_ENTRY_ID` or
   `config.toml`) or find it with `scripts/find_entry.py`.
-- If the user tells you their **free-transfer count or bank**, call
-  `fpl_set_state` so every later tool uses the truth (`fpl_clear_state` returns
-  to the estimate). The tools report the number's source: `live` (signed in via
-  `fpl login`) beats `manual` (recorded) beats `estimate`. Believe it in that
-  order.
+- Free transfers and bank: when the user is signed in (`fpl login`) the tools read
+  the real values from the live team, marked source `live`; otherwise the bank
+  still comes from the public API and the free-transfer count is an `estimate`
+  reconstructed from history. Say which you are using, rather than implying a
+  precise number you do not have.
 
 ## 2. See the squad
 

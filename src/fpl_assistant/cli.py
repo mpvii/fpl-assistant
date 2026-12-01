@@ -9,7 +9,6 @@ Handy for eyeballing output or wiring into a cron/notify job without an agent:
     fpl my-team               # live, authenticated squad (needs fpl login)
     fpl transfers
     fpl understat --sort xgi90
-    fpl set-state --free-transfers 3 --bank 2.7
 """
 
 from __future__ import annotations
@@ -20,7 +19,7 @@ import json
 import sys
 from typing import Any, NoReturn
 
-from . import auth, keychain, login, mcp_server, scout, state
+from . import auth, keychain, login, mcp_server, scout
 from .config import load_settings
 from .fpl import bootstrap, elements, me, player_view, teams_by_id
 
@@ -89,14 +88,6 @@ async def _run(args: argparse.Namespace) -> None:
         _print(auth.status())
     elif args.command == "me":
         _print(await _me())
-    elif args.command == "state":
-        _print({"state": state.load_state().as_dict(), "state_file": str(state.state_path())})
-    elif args.command == "set-state":
-        saved = state.save_state(free_transfers=args.free_transfers, bank=args.bank, note=args.note)
-        _print({"saved": saved.as_dict(), "state_file": str(state.state_path())})
-    elif args.command == "clear-state":
-        state.save_state(clear=True)
-        _print({"cleared": True, "state_file": str(state.state_path())})
     elif args.command == "players":
         from .fpl import filter_players, sort_players
 
@@ -179,15 +170,6 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     sub.add_parser("auth-status", help="Show whether you are signed in to FPL")
     sub.add_parser("me", help="Your FPL account (needs login)")
-
-    sub.add_parser("state", help="Show your recorded free transfers / bank")
-
-    p_setstate = sub.add_parser("set-state", help="Record your real free transfers / bank")
-    p_setstate.add_argument("--free-transfers", type=int, default=None, dest="free_transfers")
-    p_setstate.add_argument("--bank", type=float, default=None)
-    p_setstate.add_argument("--note", default=None)
-
-    sub.add_parser("clear-state", help="Forget manual state, fall back to estimates")
 
     p_players = sub.add_parser("players", help="List players")
     p_players.add_argument("--position", choices=["GKP", "DEF", "MID", "FWD"])

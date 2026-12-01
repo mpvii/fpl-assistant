@@ -22,7 +22,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
-from . import auth, state, strength
+from . import auth, strength
 from .fpl import (
     AuthError,
     FetchError,
@@ -323,15 +323,12 @@ async def analyze_squad(entry_id: int, horizon: int = 5) -> dict:
 
     lineup = optimize_lineup(squad, scorer)
     hist = squad_data["entry_history"]
-    manual = state.load_state()
 
     live_bank = round((hist.get("bank") or 0) / 10.0, 1)
     if source == "my-team":
         bank, bank_source = live_bank, "live"
     elif live_bank:
         bank, bank_source = live_bank, "api"
-    elif manual.bank is not None:
-        bank, bank_source = manual.bank, "manual"
     else:
         bank, bank_source = 0.0, "unknown"
     value = round((hist.get("value") or 0) / 10.0, 1)
@@ -340,8 +337,6 @@ async def analyze_squad(entry_id: int, horizon: int = 5) -> dict:
     live_ft = squad_data.get("free_transfers")
     if live_ft is not None:
         free_transfers, ft_source = int(live_ft), "live"
-    elif manual.free_transfers is not None:
-        free_transfers, ft_source = manual.free_transfers, "manual"
     else:
         free_transfers, ft_source = ft_estimate, "estimate"
 

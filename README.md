@@ -85,21 +85,12 @@ export FPL_ENTRY_ID=1234567
 
 The tools that need your team will otherwise ask you to set it.
 
-### Tell it your free transfers (optional)
+### Free transfers and bank
 
-The FPL API does not expose how many free transfers you have banked, so the tools
-estimate it. Whenever you know the real number, record it once and it sticks -
-across sessions and in every tool:
-
-```sh
-uv run fpl set-state --free-transfers 3 --bank 2.7
-uv run fpl state          # see what is recorded
-uv run fpl clear-state    # go back to the estimate
-```
-
-Inside OpenCode you can just say *"I have 3 free transfers and £2.7m in the
-bank"* and the agent calls the `set_state` tool for you. The bank you give is
-only a fallback - the live bank from the API always wins when it is available.
+When you are signed in (`fpl login`, below) the tools read your **real bank and
+free transfers** straight from your live team. When you are not signed in, the
+bank still comes from the public API but the free-transfer count is reconstructed
+from your transfer history - treat that number as an estimate.
 
 ### See your live team before the deadline (sign in)
 
@@ -197,8 +188,6 @@ uv run fpl my-team              # live, authenticated squad (needs `fpl login`)
 uv run fpl analyze
 uv run fpl lineup
 uv run fpl transfers --limit 5
-uv run fpl set-state --free-transfers 3 --bank 2.7
-uv run fpl state
 uv run fpl players --position MID --sort xgi90 --limit 10
 uv run fpl fixtures Arsenal --horizon 6
 uv run fpl ticker --horizon 6          # every team's run, easiest first
@@ -225,8 +214,6 @@ uv run fpl understat --sort xgi90
 | `team_form` | One team's season form from football-data.co.uk |
 | `get_entry` | Your manager summary, rank, bank, value, chips |
 | `get_my_team` | Your live, authenticated squad (pre-deadline), real bank/FTs/chips |
-| `set_state` | Record your real free transfers / bank so tools stop estimating |
-| `clear_state` | Forget manual state and fall back to estimates |
 | `get_squad` | Your current 15 with stats and captain/vice |
 | `analyze_my_squad` | Headline view: best XI, flags, fixtures, notes |
 | `optimize_lineup` | Best XI, bench order, captain and vice |
@@ -278,9 +265,9 @@ degrades to goals-per-game when the second source is unavailable.
 
 ## Limitations
 
-- **Free transfers default to an estimate.** The FPL API doesn't expose banked
-  FTs, so the tool reconstructs them from your history - unless you are signed in
-  (the true value) or record it with `set_state`.
+- **Free transfers come from your live team.** When you are signed in the tools
+  read the real count; otherwise they reconstruct it from your history, so treat
+  the unsigned-in number as an estimate.
 - **Sell prices are approximated** at current price (purchase prices aren't in
   the public API).
 - **Understat is a best-effort scrape.** Some networks block it; when that

@@ -18,7 +18,7 @@ import os
 
 from mcp.server import MCPServer
 
-from . import analyze, auth, footballdata, scout, state, strength, understat
+from . import analyze, auth, footballdata, scout, strength, understat
 from .config import load_settings
 from .fpl import (
     AuthError,
@@ -66,10 +66,9 @@ Ground rules when advising on a team:
 - Fetch the scout link or a press conference when a player's status is unclear.
 - Your live team: if you are signed in (run `fpl login` once), the team tools
   read your *authenticated*, pre-deadline squad with your real bank, free
-  transfers and chips, marked source/source: live. Call get_my_team to see it
+  transfers and chips, marked source: live. Call get_my_team to see it
   explicitly. When not signed in they fall back to your last completed gameweek,
-  and the free transfers are an estimate - if the user tells you the real count,
-  call set_state so every later tool uses the truth.
+  and the free transfers are then an estimate.
 
 Set the FPL_ENTRY_ID environment variable (or entry_id in config.toml) so tools
 default to your team.
@@ -145,25 +144,19 @@ async def _live_team(entry_id: int) -> tuple[dict | None, str | None]:
 
 
 def _resolve_bank(live_bank: float | None, *, live: bool = False) -> tuple[float, str]:
-    """Live (authenticated) bank wins, then the public bank, then the manual record."""
+    """Live (authenticated) bank wins, then the public bank, else zero."""
     if live and live_bank is not None:
         return live_bank, "live"
     if live_bank:
         return live_bank, "api"
-    manual = state.load_state().bank
-    if manual is not None:
-        return manual, "manual"
     return 0.0, "unknown"
 
 
 def _resolve_free_transfers(history: dict, live_ft: int | None = None) -> tuple[int, str, int]:
-    """Live free transfers (authenticated) win, then a manual record, then the estimate."""
+    """Live free transfers (authenticated) win, else the estimate from history."""
     estimate = analyze.estimate_free_transfers(history)
     if live_ft is not None:
         return int(live_ft), "live", estimate
-    manual = state.load_state().free_transfers
-    if manual is not None:
-        return manual, "manual", estimate
     return estimate, "estimate", estimate
 
 
@@ -177,7 +170,6 @@ async def status() -> dict:
     boot = await bootstrap()
     cur = current_gameweek(boot)
     nxt = next_gameweek(boot)
-    manual = state.load_state()
     return {
         "entry_id_configured": settings.entry_id,
         "league_id_configured": settings.league_id,
@@ -185,8 +177,6 @@ async def status() -> dict:
         "total_players": len(elements(boot)),
         "current_gameweek": _gw(cur),
         "next_gameweek": _gw(nxt),
-        "manual_state": manual.as_dict(),
-        "state_file": str(state.state_path()),
     }
 
 
@@ -211,31 +201,6 @@ def _gw(event: dict | None) -> dict | None:
         "average_entry_score": event.get("average_entry_score"),
         "highest_score": event.get("highest_score"),
     }
-
-
-@mcp.tool()
-async def set_state(
-    free_transfers: int | None = None,
-    bank: float | None = None,
-    note: str | None = None,
-) -> dict:
-    """Record your real free-transfer count and/or bank so tools stop estimating.
-
-    The FPL API does not expose banked free transfers, so the tools estimate them
-    from your transfer history. Whenever you know the truth (e.g. after looking at
-    the game), set it here and it persists across sessions. Fields left out keep
-    their previous value; the bank recorded here is only used if the live bank is
-    unavailable.
-    """
-    saved = state.save_state(free_transfers=free_transfers, bank=bank, note=note)
-    return {"saved": saved.as_dict(), "state_file": str(state.state_path())}
-
-
-@mcp.tool()
-async def clear_state() -> dict:
-    """Forget the manual free transfers / bank and fall back to live data + estimates."""
-    state.save_state(clear=True)
-    return {"cleared": True, "state_file": str(state.state_path())}
 
 
 # --------------------------------------------------------------------------- #
