@@ -19,12 +19,15 @@ src/fpl_assistant/     the Python package
   scout.py             scout fields + readable page text
   teamnews.py          team news (Fantasy Football Scout) + injuries (API-Football)
   analyze.py           lineup, squad and transfer logic (pure, unit-tested)
+  draft.py             FPL Draft client (separate, public API) + derived helpers
+  draftstrategy.py     draft lineup, waiver and trade logic (pure, unit-tested)
   mcp_server.py        the MCP tools (MCPServer from mcp>=2)
   cli.py               the `fpl` command for humans
 .opencode/
   agents/fpl.md        the OpenCode agent (primary, no edit/shell)
   skills/fpl-team/     squad, lineup, transfers
   skills/fpl-scout/    news, scout reports, second opinions
+  skills/fpl-draft/    draft lineup, waivers and trades
 opencode.json          connects to the shared MCP HTTP service; default agent
 tests/                 pure-logic tests, no network
 scripts/find_entry.py  find your entry id from a mini-league
@@ -98,3 +101,14 @@ uv run fpl-assistant-mcp --transport streamable-http --port 8765  # MCP server o
   `api-football`, written by `fpl api-key --save`) or `FPL_API_FOOTBALL_KEY`, and
   the tool returns `configured: false` without one. Both are best-effort, cached,
   and always carry `source_url` + `fetched_at` so the agent cites the source.
+- **FPL Draft is a separate game with its own API** (`draft.premierleague.com/api`),
+  public and unauthenticated: no login, and the classic OIDC token does not apply.
+  It has no prices and no captain; a squad is fixed at 2 GKP / 5 DEF / 5 MID /
+  3 FWD, and trades must preserve positions (a MID only for a MID). Configure your
+  team with `FPL_DRAFT_LEAGUE_ID` and `FPL_DRAFT_ENTRY_ID` (or `draft_league_id` /
+  `draft_entry_id` / `draft_team` in `config.toml`). **Draft element ids are the
+  draft game's own** - join ownership to the *draft* bootstrap (`draft.element_views`),
+  not the classic one, because the two id spaces diverge for some players.
+  `draft.py` is the client; `draftstrategy.py` is the pure lineup/waiver/trade
+  logic; the `draft_*` MCP tools and `fpl draft-*` CLI commands are read-only
+  (recommend, never submit).

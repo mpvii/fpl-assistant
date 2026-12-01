@@ -34,6 +34,10 @@ the part that reasons, explains and asks you the right questions.
   fetched-at time so you know how fresh the news is.
 - **A second opinion on the numbers** - Understat xG/xA/xGI per player and xG
   for/against per team, alongside the FPL API's own expected stats.
+- **FPL Draft** - a separate game on its own public API: your draft squad and
+  best XI, waiver/free-agency claims (who to add and who to drop), and realistic
+  **position-preserving trades** against each rival, each labelled with who wins
+  on the model. Read-only: it recommends, you act on the site.
 
 ## Data sources
 
@@ -150,8 +154,9 @@ team.
 
 Open OpenCode **inside this repo** and select the `fpl` agent (Tab to switch
 agents, or set it as default). The project `opencode.json` connects to the MCP
-server, and the agent has two skills: `fpl-team` (squad/lineup/transfers) and
-`fpl-scout` (reports, news and the second statistical source).
+server, and the agent has three skills: `fpl-team` (squad/lineup/transfers),
+`fpl-scout` (reports, news and the second statistical source) and `fpl-draft`
+(the draft XI, waivers and trades).
 
 The MCP server runs **once** as a small local HTTP service
 (`scripts/install_http_service.sh` installs it as a launchd agent on
@@ -211,6 +216,13 @@ uv run fpl understat --sort xgi90
 uv run fpl team-news             # today's per-club press conferences (FFScout)
 uv run fpl injuries --team Arsenal  # structured injuries (needs `fpl api-key`)
 uv run fpl api-key --save        # store a free API-Football key in the Keychain
+uv run fpl draft-status          # your FPL Draft league at a glance
+uv run fpl draft-squad           # your draft XV and best XI
+uv run fpl draft-lineup          # your best draft XI for the next gameweek
+uv run fpl draft-waivers         # waiver/free-agency calls: who to claim and drop
+uv run fpl draft-trades          # position-legal trade proposals
+uv run fpl draft-free-agents --position FWD
+uv run fpl draft-rosters         # every manager's draft squad
 ```
 
 ## MCP tools
@@ -239,6 +251,13 @@ uv run fpl api-key --save        # store a free API-Football key in the Keychain
 | `understat_teams` | Understat xG for/against per team |
 | `team_news` | Today's per-club presser summaries (FFScout Team News) |
 | `api_football_injuries` | Structured injury list (API-Football, needs a key) |
+| `draft_status` | Your draft league: format, standings, waiver order, deadline |
+| `draft_my_squad` | Your draft XV with projections, best XI and bench |
+| `draft_lineup` | Your best draft XI and bench order (no captain) |
+| `draft_free_agents` | Best unowned players (filter by position/minutes) |
+| `draft_waivers` | Same-position claims: who to add and who to drop |
+| `draft_trades` | Position-legal swaps, each with the partner's projected delta |
+| `draft_rosters` | Every manager's draft squad (who owns whom) |
 
 ## How the scoring works
 
@@ -278,6 +297,40 @@ striker and easy for a keeper.
 carry FPL's own `fpl_difficulty` alongside so you can see where the two
 disagree. Everything is pure and unit-tested; the xG blend is best-effort and
 degrades to goals-per-game when the second source is unavailable.
+
+## FPL Draft
+
+FPL Draft is a **separate game** with its own public API
+(`draft.premierleague.com/api`). It needs no login: the league, who owns whom,
+every waiver move and every trade are all readable. The differences that matter:
+
+- **Unique ownership** - each player is held by one manager; everyone else is a
+  free agent (the waiver pool).
+- **No prices, no captain** - a squad is a fixed **2 GKP / 5 DEF / 5 MID /
+  3 FWD**, an XI of 11 with 4 bench and autosubs.
+- **Trades preserve positions** - a MID can only leave a squad if a MID arrives
+  (the squad must stay 2/5/5/3). With one objective projection, a same-position
+  swap is zero-sum on raw value, so the trades worth proposing are the ones where
+  the other manager is **deep where you are short** - the player you take is
+  spare for them.
+
+Draft players are valued by the **same scorer** as the classic game (FPL expected
+points x our own fixture difficulty + form). A draft element id is the draft
+game's own, so it is joined to the *draft* bootstrap rather than the classic one
+(the two id spaces differ for a minority of players).
+
+Point it at your team in `config.toml`:
+
+```toml
+draft_league_id = 123456    # the number in .../league/<ID>/standings
+draft_entry_id  = 7654321   # the number in .../entry/<ID>/edit
+draft_team      = "Your Team Name"   # optional fallback: find you by name
+```
+
+The draft tools are **read-only** - they recommend, you act on the site. Each
+`draft_trades` proposal carries the partner's own projected change
+(`their_xi_gain`) and a fairness label, so a trade that only helps you is
+flagged as an ask rather than dressed up as a win-win.
 
 ## Limitations
 
@@ -324,11 +377,13 @@ src/fpl_assistant/
   scout.py        scout fields + readable page text
   teamnews.py     team news (FFScout) + structured injuries (API-Football)
   analyze.py      lineup, squad and transfer logic
+  draft.py        FPL Draft client (separate, public API) + derived helpers
+  draftstrategy.py draft lineup, waiver and trade logic (pure)
   mcp_server.py   the MCP tools
   cli.py          the human CLI
 .opencode/
   agents/fpl.md   the OpenCode agent
-  skills/         fpl-team and fpl-scout skills
+  skills/         fpl-team, fpl-scout and fpl-draft skills
 scripts/find_entry.py
 scripts/install_http_service.sh   the shared HTTP MCP service (launchd)
 scripts/install_global.sh         global OpenCode install (service + config + agent)

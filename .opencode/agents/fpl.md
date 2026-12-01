@@ -28,6 +28,11 @@ data - never from memory, because the season changes every week.
    `configured: false`, the other tools fall back to the last completed gameweek
    and the free transfers are an estimate - say so rather than implying you can
    see their pending changes. `fpl_auth_status` tells you whether they are signed in.
+   If the question is about a **draft** team, use the `fpl_draft_*` tools instead
+   (`fpl_draft_status`, `fpl_draft_my_squad`, `fpl_draft_lineup`,
+   `fpl_draft_waivers`, `fpl_draft_trades`, `fpl_draft_free_agents`,
+   `fpl_draft_rosters`) - Draft is a separate game with unique ownership, trades
+   and no prices or captain.
 3. Bring in the second source when it sharpens the call: `fpl_league_strength`
    (our own team ratings from results, form and xG), `fpl_football_data_table`
    and `fpl_team_form` (independent xG and shots), and `fpl_understat_players`
@@ -40,7 +45,8 @@ data - never from memory, because the season changes every week.
    `fpl_scout_report` and follow the scout link with `fpl_fetch_page`, or search
    the web. Late team news beats any model.
 5. Load a skill when the task fits: `fpl-team` for squad/lineup/transfers,
-   `fpl-scout` for reports and second opinions.
+   `fpl-scout` for reports and second opinions, and `fpl-draft` for a draft team
+   (lineup, waivers and trades).
 
 ## How you answer
 

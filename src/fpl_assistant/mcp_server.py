@@ -18,7 +18,17 @@ import os
 
 from mcp.server import MCPServer
 
-from . import analyze, auth, footballdata, scout, strength, teamnews, understat
+from . import (
+    analyze,
+    auth,
+    draft,
+    draftstrategy,
+    footballdata,
+    scout,
+    strength,
+    teamnews,
+    understat,
+)
 from .config import load_settings
 from .fpl import (
     AuthError,
@@ -71,6 +81,18 @@ Ground rules when advising on a team:
   transfers and chips, marked source: live. Call get_my_team to see it
   explicitly. When not signed in they fall back to your last completed gameweek,
   and the free transfers are then an estimate.
+
+FPL Draft is a SEPARATE game with its own, public API (unique ownership, trades,
+waivers, no prices, no captain). Use the draft_* tools for a draft team:
+draft_status (league, standings, waiver order, deadline), draft_my_squad and
+draft_lineup (your XV and best XI), draft_waivers (free-agent claims and who to
+drop) and draft_trades (position-legal swaps, each with the partner's own
+projected delta so you can be honest about who wins). Draft trades preserve
+positions - a MID only for a MID - because a squad is fixed at 2 GK / 5 DEF /
+5 MID / 3 FWD, so a swap is zero-sum on raw value; the realistic ones target a
+rival who is deep where you are short. Configure your draft team with
+FPL_DRAFT_LEAGUE_ID and FPL_DRAFT_ENTRY_ID (or draft_league_id / draft_entry_id /
+draft_team in config.toml).
 
 Set the FPL_ENTRY_ID environment variable (or entry_id in config.toml) so tools
 default to your team.
@@ -691,6 +713,312 @@ async def api_football_injuries(team: str | None = None, player: str | None = No
     ``player`` (case-insensitive substring).
     """
     return await teamnews.api_football_injuries(team=team, player=player)
+
+
+# --------------------------------------------------------------------------- #
+# Tools: FPL Draft (a separate game with its own, public API)
+# --------------------------------------------------------------------------- #
+_DRAFT_HINT = (
+    "No draft league configured. Set FPL_DRAFT_LEAGUE_ID (the number in "
+    "draft.premierleague.com/league/<ID>/standings) and FPL_DRAFT_ENTRY_ID, or "
+    "draft_league_id / draft_entry_id / draft_team in config.toml."
+)
+
+
+def _manager_name(entry: dict) -> str:
+    return f"{entry.get('player_first_name', '')} {entry.get('player_last_name', '')}".strip()
+
+
+def _draft_league_id(league_id: int | None) -> int:
+    resolved = league_id or load_settings().draft_league_id
+    if not resolved:
+        raise ValueError(_DRAFT_HINT)
+    return int(resolved)
+
+
+async def _draft_context(league_id: int | None, entry_id: int | None, *, horizon: int = 5) -> dict:
+    """Assemble the draft picture: league, your squad, rivals and the free-agent pool.
+
+    Draft element ids equal the main FPL ids, so we score them with the very same
+    ``analyze`` views and fixture model rather than a second valuation pipeline.
+    """
+    lid = _draft_league_id(league_id)
+    settings = load_settings()
+    context = await analyze.load_context(horizon)
+    snapshot = await draft.league_snapshot(lid)
+    # Use the DRAFT bootstrap for player identity: the draft and main FPL element
+    # ids diverge for a minority of players, so only this maps a draft id to the
+    # right name/team/type. Fixture difficulty still comes from the main context,
+    # which is keyed by team id (and the two games share team ids).
+    by_id = draft.element_views(snapshot["bootstrap"])
+    details = snapshot["details"]
+    status = snapshot["status"]
+    eid = draft.resolve_entry_id(
+        details, entry_id or settings.draft_entry_id, settings.draft_team_name
+    )
+    entries = draft.league_entries(details)
+
+    def squad_of(owner_entry: int) -> list[dict]:
+        return [by_id[i] for i in draft.squad_element_ids(status, owner_entry) if i in by_id]
+
+    rivals = [
+        {
+            "entry_id": le.get("entry_id"),
+            "entry_name": le.get("entry_name"),
+            "manager": _manager_name(le),
+            "waiver_pick": le.get("waiver_pick"),
+            "squad": squad_of(le.get("entry_id")),
+        }
+        for le in entries
+        if le.get("entry_id") != eid
+    ]
+    return {
+        "league_id": lid,
+        "entry_id": eid,
+        "details": details,
+        "snapshot": snapshot,
+        "context": context,
+        "by_id": by_id,
+        "my_squad": squad_of(eid),
+        "rivals": rivals,
+        "free_agents": [by_id[i] for i in draft.free_agent_ids(status) if i in by_id],
+    }
+
+
+@mcp.tool()
+async def draft_status(league_id: int | None = None, entry_id: int | None = None) -> dict:
+    """Your draft league at a glance: format, standings, waiver order and deadline.
+
+    FPL Draft is a separate game: unique ownership, no prices, no captain, and
+    position-preserving trades. Configure it with FPL_DRAFT_LEAGUE_ID and
+    FPL_DRAFT_ENTRY_ID (or draft_* in config.toml).
+    """
+    d = await _draft_context(league_id, entry_id, horizon=1)
+    details = d["details"]
+    league = draft.league_meta(details)
+    me = draft.entry_by_id(details, d["entry_id"]) or {}
+    standings = draft.standings_map(details)
+    my_stand = standings.get(me.get("id")) or {}
+
+    def row(entry: dict) -> dict:
+        standing = standings.get(entry.get("id")) or {}
+        return {
+            "rank": standing.get("rank"),
+            "total": standing.get("total"),
+            "event_total": standing.get("event_total"),
+            "team_name": entry.get("entry_name"),
+            "manager": _manager_name(entry),
+            "waiver_pick": entry.get("waiver_pick"),
+            "is_you": entry.get("entry_id") == d["entry_id"],
+        }
+
+    table = sorted(
+        [row(entry) for entry in draft.league_entries(details)],
+        key=lambda r: r["rank"] if r["rank"] is not None else 99,
+    )
+    return {
+        "league": {
+            "id": league.get("id"),
+            "name": league.get("name"),
+            "scoring": "head-to-head" if league.get("scoring") == "h" else "points",
+            "trades": league.get("trades"),
+            "transaction_mode": league.get("transaction_mode"),
+            "closed": league.get("closed"),
+            "managers": len(draft.league_entries(details)),
+        },
+        "you": {
+            "entry_id": d["entry_id"],
+            "team_name": me.get("entry_name"),
+            "manager": _manager_name(me),
+            "rank": my_stand.get("rank"),
+            "points": my_stand.get("total"),
+            "waiver_pick": me.get("waiver_pick"),
+            "squad_size": len(d["my_squad"]),
+        },
+        "game": draft.game_state(d["snapshot"]),
+        "standings": table,
+        "free_agents_available": len(d["free_agents"]),
+    }
+
+
+@mcp.tool()
+async def draft_my_squad(
+    league_id: int | None = None, entry_id: int | None = None, horizon: int = 5
+) -> dict:
+    """Your draft XV with each player's projection, plus your best XI and bench."""
+    d = await _draft_context(league_id, entry_id, horizon=horizon)
+    scorer = analyze.make_scorer(d["context"]["avg_fdr_by_team"])
+    squad = d["my_squad"]
+    lineup = draftstrategy.best_xi(squad, scorer)
+    by_pos: dict[str, list[dict]] = {}
+    for player in sorted(squad, key=scorer, reverse=True):
+        by_pos.setdefault(player["position"], []).append(draftstrategy.player_row(player, scorer))
+    me = draft.entry_by_id(d["details"], d["entry_id"]) or {}
+    return {
+        "entry_id": d["entry_id"],
+        "team_name": me.get("entry_name"),
+        "count": len(squad),
+        "projected_xi": lineup.get("projected_points"),
+        "formation": lineup.get("formation"),
+        "starters": lineup.get("starters"),
+        "bench": lineup.get("bench"),
+        "squad_by_position": by_pos,
+        "method": "Score = FPL expected points x OUR fixture difficulty + form (no captain).",
+    }
+
+
+@mcp.tool()
+async def draft_lineup(
+    league_id: int | None = None, entry_id: int | None = None, horizon: int = 5
+) -> dict:
+    """Your best draft XI and bench order for the next gameweek (no captain)."""
+    d = await _draft_context(league_id, entry_id, horizon=horizon)
+    scorer = analyze.make_scorer(d["context"]["avg_fdr_by_team"])
+    lineup = draftstrategy.best_xi(d["my_squad"], scorer)
+    lineup["entry_id"] = d["entry_id"]
+    lineup["gameweek"] = (d["snapshot"].get("game") or {}).get("next_event")
+    return lineup
+
+
+@mcp.tool()
+async def draft_free_agents(
+    position: str | None = None,
+    league_id: int | None = None,
+    entry_id: int | None = None,
+    horizon: int = 5,
+    min_minutes: int = 0,
+    limit: int = 25,
+) -> dict:
+    """The best available free agents (unowned players) in your draft league.
+
+    Ranked by the same projection as the rest of the toolkit, so a low-minutes
+    player only surfaces if expected points say so. Raise ``min_minutes`` to
+    hide small samples (e.g. 270 for 'has played about three games').
+    """
+    d = await _draft_context(league_id, entry_id, horizon=horizon)
+    scorer = analyze.make_scorer(d["context"]["avg_fdr_by_team"])
+    pool = [
+        p
+        for p in d["free_agents"]
+        if p.get("status") in ("a", "d") and (p.get("minutes") or 0) >= min_minutes
+    ]
+    if position:
+        pool = [p for p in pool if p["position"] == position.upper()]
+    pool.sort(key=scorer, reverse=True)
+    return {
+        "count": len(pool),
+        "free_agents": [draftstrategy.player_row(p, scorer) for p in pool[:limit]],
+        "method": "Unowned players, scored like a classic player. Filter by position/minutes.",
+    }
+
+
+@mcp.tool()
+async def draft_waivers(
+    league_id: int | None = None,
+    entry_id: int | None = None,
+    horizon: int = 5,
+    limit: int = 6,
+) -> dict:
+    """Waiver / free-agency calls: who to claim and who to drop to stay legal.
+
+    Each pick is a same-position swap (Draft keeps 2/5/5/3), ranked by the gain to
+    your best XI. Your waiver priority is included - a lower pick number claims first.
+    """
+    d = await _draft_context(league_id, entry_id, horizon=horizon)
+    scorer = analyze.make_scorer(d["context"]["avg_fdr_by_team"])
+    result = draftstrategy.waiver_recommendations(
+        d["my_squad"],
+        d["free_agents"],
+        scorer,
+        fdr_by_team=d["context"]["avg_fdr_by_team"],
+        limit=limit,
+    )
+    me = draft.entry_by_id(d["details"], d["entry_id"]) or {}
+    order = draft.waiver_order(d["details"])
+    result["entry_id"] = d["entry_id"]
+    result["gameweek"] = (d["snapshot"].get("game") or {}).get("next_event")
+    result["waiver_pick"] = me.get("waiver_pick")
+    result["waiver_pick_note"] = (
+        f"waiver_pick {me.get('waiver_pick')} of {len(order)} "
+        "(1 = first claim; it improves as you pass)"
+    )
+    return result
+
+
+@mcp.tool()
+async def draft_trades(
+    league_id: int | None = None,
+    entry_id: int | None = None,
+    horizon: int = 5,
+    limit: int = 6,
+) -> dict:
+    """Realistic, position-legal trade proposals, plus any live offers involving you.
+
+    Draft trades preserve positions (a MID for a MID) - the squad is fixed at
+    2/5/5/3, so a swap is zero-sum on raw projection. The winnable ones target a
+    rival who is DEEP where you are short, so the player you take is spare for
+    them; 'their_xi_gain' is the partner's own projected delta (>= 0 is honest).
+    """
+    d = await _draft_context(league_id, entry_id, horizon=horizon)
+    scorer = analyze.make_scorer(d["context"]["avg_fdr_by_team"])
+    result = draftstrategy.trade_proposals(
+        d["my_squad"],
+        d["rivals"],
+        scorer,
+        fdr_by_team=d["context"]["avg_fdr_by_team"],
+        limit=limit,
+    )
+    by_id = d["by_id"]
+    owners = {r["entry_id"]: r.get("entry_name") for r in d["rivals"]}
+
+    def named(ids: list) -> list[dict]:
+        rows = []
+        for element_id in ids or []:
+            player = by_id.get(element_id)
+            rows.append(draftstrategy.player_row(player, scorer) if player else {"id": element_id})
+        return rows
+
+    try:
+        activity = draft.trade_activity(await draft.trades(d["league_id"]), d["entry_id"])
+    except FetchError:
+        activity = {"count": 0, "trades": []}
+    for trade in activity.get("trades", []):
+        trade["with_entry"] = owners.get(trade["with_entry"], trade["with_entry"])
+        trade["you_receive"] = named(trade["you_receive"])
+        trade["you_give"] = named(trade["you_give"])
+
+    result["entry_id"] = d["entry_id"]
+    result["gameweek"] = (d["snapshot"].get("game") or {}).get("next_event")
+    result["active_trades_involving_you"] = activity
+    return result
+
+
+@mcp.tool()
+async def draft_rosters(
+    league_id: int | None = None, entry_id: int | None = None, horizon: int = 5
+) -> dict:
+    """Every manager's draft squad (who owns whom) - context for a trade."""
+    d = await _draft_context(league_id, entry_id, horizon=horizon)
+    scorer = analyze.make_scorer(d["context"]["avg_fdr_by_team"])
+    me = draft.entry_by_id(d["details"], d["entry_id"]) or {}
+    rosters = [
+        {
+            "team_name": me.get("entry_name"),
+            "manager": _manager_name(me),
+            "is_you": True,
+            "squad": [draftstrategy.player_row(p, scorer) for p in d["my_squad"]],
+        }
+    ]
+    for rival in d["rivals"]:
+        rosters.append(
+            {
+                "team_name": rival.get("entry_name"),
+                "manager": rival.get("manager"),
+                "is_you": False,
+                "squad": [draftstrategy.player_row(p, scorer) for p in rival.get("squad") or []],
+            }
+        )
+    return {"league_id": d["league_id"], "rosters": rosters}
 
 
 def main() -> None:

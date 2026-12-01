@@ -161,6 +161,33 @@ async def _run(args: argparse.Namespace) -> None:
         _print(await mcp_server.api_football_injuries(args.team, args.player))
     elif args.command == "api-key":
         _print(_api_key(args))
+    elif args.command == "draft-status":
+        _print(await mcp_server.draft_status(args.league_id, args.entry_id))
+    elif args.command == "draft-squad":
+        _print(await mcp_server.draft_my_squad(args.league_id, args.entry_id, args.horizon))
+    elif args.command == "draft-lineup":
+        _print(await mcp_server.draft_lineup(args.league_id, args.entry_id, args.horizon))
+    elif args.command == "draft-free-agents":
+        _print(
+            await mcp_server.draft_free_agents(
+                args.position,
+                args.league_id,
+                args.entry_id,
+                args.horizon,
+                args.min_minutes,
+                args.limit,
+            )
+        )
+    elif args.command == "draft-waivers":
+        _print(
+            await mcp_server.draft_waivers(args.league_id, args.entry_id, args.horizon, args.limit)
+        )
+    elif args.command == "draft-trades":
+        _print(
+            await mcp_server.draft_trades(args.league_id, args.entry_id, args.horizon, args.limit)
+        )
+    elif args.command == "draft-rosters":
+        _print(await mcp_server.draft_rosters(args.league_id, args.entry_id, args.horizon))
     elif args.command == "page":
         _print(await scout.fetch_page_text(args.url, args.max_chars))
     else:  # pragma: no cover - argparse enforces known commands
@@ -262,6 +289,38 @@ def _build_parser() -> argparse.ArgumentParser:
     p_key = sub.add_parser("api-key", help="Store/forget the API-Football key (Keychain)")
     p_key.add_argument("--save", action="store_true", help="Prompt (hidden) and store it")
     p_key.add_argument("--forget", action="store_true", help="Delete the stored key")
+
+    p_draft_status = sub.add_parser("draft-status", help="Your FPL Draft league at a glance")
+    p_draft_status.add_argument("--league-id", type=int, default=None, dest="league_id")
+    p_draft_status.add_argument("--entry-id", type=int, default=None, dest="entry_id")
+
+    for draft_name, draft_help in (
+        ("draft-squad", "Your draft XV and best XI"),
+        ("draft-lineup", "Your best draft XI for the next gameweek"),
+        ("draft-rosters", "Every manager's draft squad"),
+    ):
+        p = sub.add_parser(draft_name, help=draft_help)
+        p.add_argument("--league-id", type=int, default=None, dest="league_id")
+        p.add_argument("--entry-id", type=int, default=None, dest="entry_id")
+        p.add_argument("--horizon", type=int, default=5)
+
+    p_dfa = sub.add_parser("draft-free-agents", help="Best available free agents")
+    p_dfa.add_argument("--position", choices=["GKP", "DEF", "MID", "FWD"])
+    p_dfa.add_argument("--league-id", type=int, default=None, dest="league_id")
+    p_dfa.add_argument("--entry-id", type=int, default=None, dest="entry_id")
+    p_dfa.add_argument("--horizon", type=int, default=5)
+    p_dfa.add_argument("--min-minutes", type=int, default=0, dest="min_minutes")
+    p_dfa.add_argument("--limit", type=int, default=25)
+
+    for draft_name, draft_help in (
+        ("draft-waivers", "Waiver/free-agency calls: who to claim and drop"),
+        ("draft-trades", "Position-legal trade proposals"),
+    ):
+        p = sub.add_parser(draft_name, help=draft_help)
+        p.add_argument("--league-id", type=int, default=None, dest="league_id")
+        p.add_argument("--entry-id", type=int, default=None, dest="entry_id")
+        p.add_argument("--horizon", type=int, default=5)
+        p.add_argument("--limit", type=int, default=6)
 
     p_page = sub.add_parser("page", help="Fetch a page as text")
     p_page.add_argument("url")

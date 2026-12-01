@@ -86,7 +86,7 @@ echo
 echo "Installed FPL assistant globally:"
 echo "  MCP server   fpl    -> http://127.0.0.1:$PORT/mcp  (launchd: com.fplassistant.mcp)"
 echo "  Agent        fpl    -> $AGENTS_DIR/fpl.md"
-echo "  Skills       fpl-team, fpl-scout -> $SKILLS_DIR"
+echo "  Skills       fpl-team, fpl-scout, fpl-draft -> $SKILLS_DIR"
 echo
 echo "To read your live team:  uv run fpl login   (or FPL_WITH_LOGIN=1 bash scripts/install_global.sh)"
 echo "Check it:  opencode mcp list | grep fpl"

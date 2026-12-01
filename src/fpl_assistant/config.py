@@ -51,6 +51,13 @@ def _as_int(value: object) -> int | None:
 class Settings:
     entry_id: int | None = None
     league_id: int | None = None
+    # FPL Draft is a separate game with its own ids. league_id is the number in
+    # draft.premierleague.com/league/<ID>/standings; entry_id is your draft team
+    # id. Either way, draft_team_name lets us find your entry by name within a
+    # league (e.g. "Hall not Gay").
+    draft_league_id: int | None = None
+    draft_entry_id: int | None = None
+    draft_team_name: str | None = None
     # Your FPL account email (used by `fpl login` to fill the sign-in form). Not
     # secret, but personal - keep it out of the repo like the entry id.
     email: str | None = None
@@ -87,6 +94,11 @@ def load_settings() -> Settings:
     return Settings(
         entry_id=_as_int(os.environ.get("FPL_ENTRY_ID") or data.get("entry_id")),
         league_id=_as_int(os.environ.get("FPL_LEAGUE_ID") or data.get("league_id")),
+        draft_league_id=_as_int(
+            os.environ.get("FPL_DRAFT_LEAGUE_ID") or data.get("draft_league_id")
+        ),
+        draft_entry_id=_as_int(os.environ.get("FPL_DRAFT_ENTRY_ID") or data.get("draft_entry_id")),
+        draft_team_name=os.environ.get("FPL_DRAFT_TEAM") or data.get("draft_team") or None,
         email=os.environ.get("FPL_EMAIL") or data.get("email") or None,
         refresh_token=(os.environ.get("FPL_REFRESH_TOKEN") or data.get("refresh_token") or None),
         cache_dir=Path(cache_dir).expanduser() if cache_dir else DEFAULT_CACHE,
