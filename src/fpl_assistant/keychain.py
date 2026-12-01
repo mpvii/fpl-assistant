@@ -17,6 +17,7 @@ file store).
 
 from __future__ import annotations
 
+import base64
 import os
 import shutil
 import subprocess
@@ -36,10 +37,31 @@ def available() -> bool:
     return sys.platform == "darwin" and shutil.which("security") is not None
 
 
-def get(account: str, service: str = SERVICE) -> str | None:
-    """Return the stored secret for ``account``, or ``None`` if absent/unreadable."""
-    if not available():
+# ``security`` will store a long value, but its interactive prompt caps a typed
+# value at 128 bytes, and the argv form puts the secret in the process table where
+# ``ps`` can see it. So we hand the value to ``security -i`` on stdin - no argv,
+# room for the kilobytes a token needs - base64-encoded behind a marker so no
+# whitespace can confuse the command parser.
+_MARKER = "fpl1:"
+
+
+def _encode(secret: str) -> str:
+    return _MARKER + base64.b64encode(secret.encode("utf-8")).decode("ascii")
+
+
+def _decode(raw: str | None) -> str | None:
+    """Undo :func:`_encode`; a value with no marker is returned as-is (legacy)."""
+    if raw is None:
         return None
+    if not raw.startswith(_MARKER):
+        return raw
+    try:
+        return base64.b64decode(raw[len(_MARKER) :]).decode("utf-8")
+    except (ValueError, UnicodeDecodeError):  # a truncated or corrupt item
+        return None
+
+
+def _read(account: str, service: str) -> str | None:
     try:
         result = subprocess.run(
             ["security", "find-generic-password", "-a", account, "-s", service, "-w"],
@@ -51,18 +73,15 @@ def get(account: str, service: str = SERVICE) -> str | None:
         return None
     if result.returncode != 0:
         return None
-    secret = result.stdout.rstrip("\n")
-    return secret or None
+    return result.stdout.rstrip("\n") or None
 
 
-def set(account: str, secret: str, service: str = SERVICE) -> bool:
-    """Store (or replace) ``secret`` under ``account``. Returns success."""
-    if not available() or not secret:
-        return False
+def _write(account: str, secret: str, service: str) -> bool:
+    command = f"add-generic-password -U -a {account} -s {service} -w {_encode(secret)}\n"
     try:
         result = subprocess.run(
-            ["security", "add-generic-password", "-U", "-a", account, "-s", service, "-w"],
-            input=f"{secret}\n{secret}\n",
+            ["security", "-i"],
+            input=command,
             capture_output=True,
             text=True,
             timeout=_TIMEOUT,
@@ -72,10 +91,7 @@ def set(account: str, secret: str, service: str = SERVICE) -> bool:
     return result.returncode == 0
 
 
-def delete(account: str, service: str = SERVICE) -> bool:
-    """Remove the item for ``account``. Returns whether it is gone."""
-    if not available():
-        return False
+def _delete(account: str, service: str) -> bool:
     try:
         result = subprocess.run(
             ["security", "delete-generic-password", "-a", account, "-s", service],
@@ -86,6 +102,27 @@ def delete(account: str, service: str = SERVICE) -> bool:
     except (OSError, subprocess.SubprocessError):
         return False
     return result.returncode == 0
+
+
+def get(account: str, service: str = SERVICE) -> str | None:
+    """Return the stored secret for ``account``, or ``None`` if absent/unreadable."""
+    if not available():
+        return None
+    return _decode(_read(account, service))
+
+
+def set(account: str, secret: str, service: str = SERVICE) -> bool:
+    """Store (or replace) ``secret`` under ``account``. Returns success."""
+    if not available() or not secret:
+        return False
+    return _write(account, secret, service)
+
+
+def delete(account: str, service: str = SERVICE) -> bool:
+    """Remove the item for ``account``. Returns whether it is gone."""
+    if not available():
+        return False
+    return _delete(account, service)
 
 
 __all__ = ["SERVICE", "available", "delete", "get", "set"]

@@ -140,6 +140,13 @@ it again. Note the sign-in page carries an invisible reCAPTCHA, so the automated
 step is best-effort: if it is challenged, the window stays open and you can
 finish by hand.
 
+From OpenCode you can also just ask the assistant to sign you in: the `login`
+tool (surfaced as `fpl_login`) does the same thing - opens the browser, fills the
+form from the Keychain, stores the token. To fill the **username** it needs your
+FPL email; a successful login remembers it in the Keychain, and you can set it up
+front with `email = "you@example.com"` in `~/.config/fpl-assistant/config.toml`
+(or `FPL_EMAIL`). `fpl_logout` signs you out from chat too.
+
 This works because FPL replaced the old `sessionid` cookie with **PingOne OIDC**:
 the API now wants an `X-API-Authorization: Bearer <access_token>` header, and the
 durable credential is the OIDC refresh token. `fpl auth-status` shows whether you
@@ -234,6 +241,8 @@ uv run fpl draft-rosters         # every manager's draft squad
 | --- | --- |
 | `status` | Config, current/next gameweek and deadline |
 | `auth_status` | Whether you are signed in to FPL and when the token expires |
+| `login` | Sign you in: opens a browser, fills the form from the Keychain, stores the token |
+| `logout` | Sign you out (optionally forget the saved password) |
 | `list_players` | Filtered, sorted players with live stats |
 | `get_player` | One player, recent history and upcoming fixtures |
 | `fixture_difficulty` | A team's next N fixtures with **our own** difficulty |

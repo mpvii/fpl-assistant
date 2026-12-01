@@ -28,10 +28,14 @@ from collections.abc import Callable
 from typing import Any
 
 from . import auth, keychain
+from .config import load_settings
 
 FPL_URL = "https://fantasy.premierleague.com/"
 OIDC_KEY_PREFIX = "oidc.user:"
 PASSWORD_ACCOUNT = "password"
+# The account email is not a secret, but it is personal: keep it in the Keychain
+# (or config `email` / FPL_EMAIL) so an unattended login can fill the username.
+EMAIL_ACCOUNT = "email"
 
 # The cookie notice overlays the page and can swallow the login click.
 _COOKIE_SELECTORS = ("#onetrust-accept-btn-handler", "button:has-text('Accept all')")
@@ -94,6 +98,28 @@ def resolve_password(
     except Exception:  # noqa: BLE001 - e.g. there is no TTY to prompt on
         return None
     return entered or None
+
+
+def resolve_email(
+    *,
+    email: str | None = None,
+    echo: Callable[[str], None] = print,
+) -> str | None:
+    """The FPL account email: explicit, then config/``FPL_EMAIL``, then Keychain.
+
+    Needed to fill the username for an unattended login; without it the window
+    still opens, but you have to type the email yourself.
+    """
+    if email:
+        return email.strip() or None
+    configured = load_settings().email
+    if configured:
+        return configured
+    stored = keychain.get(EMAIL_ACCOUNT)
+    if stored:
+        echo("Using the FPL email from your Keychain.")
+        return stored
+    return None
 
 
 def _read_oidc(page: Any) -> str | None:
@@ -249,8 +275,12 @@ def run_login(
     If no ``password`` is given, one is taken from the Keychain (and, when
     ``prompt`` is set, prompted for if absent). If ``save_password`` is set and a
     password was used, it is stored in the Keychain so the next login needs
-    nothing typed. Returns a small summary (never the tokens or the password).
+    nothing typed. The email is resolved the same way (explicit, config, then
+    Keychain) and, once known, is remembered in the Keychain so a later login can
+    fill both fields with no typing. Returns a small summary (never the tokens or
+    the password).
     """
+    email = resolve_email(email=email, echo=echo)
     password = password or resolve_password(email=email, echo=echo, prompt=prompt)
 
     # Save the password before the browser step, so an abandoned or blocked
@@ -283,12 +313,16 @@ def run_login(
     auth.save_tokens(tokens)
 
     profile = session.get("profile") or {}
-    account = profile.get("email")
+    account = profile.get("email") or email
+    if account:
+        # Remember it so the next login can fill the username unattended.
+        keychain.set(EMAIL_ACCOUNT, account)
     storage = auth.status()["storage"]
     echo(f"Signed in as {account}." if account else "Signed in.")
     echo(f"Saved FPL tokens to {storage} ({auth.tokens_path()}).")
     return {
         "signed_in": True,
+        "email": account,
         "storage": storage,
         "password_saved_to_keychain": saved_password,
         "scope": session.get("scope"),
@@ -296,4 +330,11 @@ def run_login(
     }
 
 
-__all__ = ["PlaywrightMissing", "capture_oidc_session", "resolve_password", "run_login"]
+__all__ = [
+    "EMAIL_ACCOUNT",
+    "PlaywrightMissing",
+    "capture_oidc_session",
+    "resolve_email",
+    "resolve_password",
+    "run_login",
+]

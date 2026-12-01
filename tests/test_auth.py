@@ -436,7 +436,7 @@ class _Proc:
         self.stderr = ""
 
 
-def test_keychain_set_feeds_secret_via_stdin_only(monkeypatch):
+def test_keychain_set_feeds_encoded_secret_via_stdin(monkeypatch):
     calls: dict = {}
 
     def fake_run(args, input=None, capture_output=None, text=None, timeout=None):
@@ -448,9 +448,28 @@ def test_keychain_set_feeds_secret_via_stdin_only(monkeypatch):
     monkeypatch.setattr(keychain.subprocess, "run", fake_run)
 
     assert keychain.set("password", "s3cret") is True
-    assert calls["input"] == "s3cret\ns3cret\n"  # value + retype, over stdin
-    assert "s3cret" not in " ".join(calls["args"])  # and never on the command line
-    assert calls["args"][:2] == ["security", "add-generic-password"]
+    assert calls["args"] == ["security", "-i"]  # the value is never in argv
+    assert "s3cret" not in calls["input"]  # ...and is encoded on stdin, not literal
+    assert keychain._decode(calls["input"].split(" -w ", 1)[1].strip()) == "s3cret"
+
+
+def test_keychain_encode_decode_round_trip():
+    for secret in ("hunter2", 'a b\tc"d\ne', "x" * 5000):
+        assert keychain._decode(keychain._encode(secret)) == secret
+
+
+def test_keychain_get_decodes_a_marked_value(monkeypatch):
+    monkeypatch.setattr(keychain, "available", lambda: True)
+    monkeypatch.setattr(
+        keychain.subprocess, "run", lambda *a, **k: _Proc(0, keychain._encode("s3cret") + "\n")
+    )
+    assert keychain.get("password") == "s3cret"
+
+
+def test_keychain_get_ignores_a_corrupt_marked_value(monkeypatch):
+    monkeypatch.setattr(keychain, "available", lambda: True)
+    monkeypatch.setattr(keychain.subprocess, "run", lambda *a, **k: _Proc(0, "fpl1:abc\n"))
+    assert keychain.get("tokens") is None
 
 
 def test_keychain_get_reads_stdout(monkeypatch):
@@ -495,6 +514,21 @@ def test_save_tokens_prefers_keychain_over_file(monkeypatch, tmp_path):
     assert auth._storage() == "keychain"
 
 
+def test_load_tokens_falls_back_to_file_when_store_is_corrupt(monkeypatch, tmp_path):
+    monkeypatch.setenv("FPL_ASSISTANT_HOME", str(tmp_path))
+    (tmp_path / "tokens.json").write_text(
+        '{"access_token": "a", "refresh_token": "fromfile", "expires_at": 9e9}'
+    )
+    # a corrupt item in the store must not shadow the good file
+    monkeypatch.setattr(
+        auth.keychain,
+        "get",
+        lambda account, service=auth.keychain.SERVICE: "{not valid json",
+    )
+    loaded = auth.load_tokens()
+    assert loaded is not None and loaded.refresh_token == "fromfile"
+
+
 def test_resolve_password_prefers_keychain(monkeypatch):
     monkeypatch.setattr(
         login.keychain,
@@ -507,3 +541,66 @@ def test_resolve_password_prefers_keychain(monkeypatch):
 def test_resolve_password_without_prompt_returns_none(monkeypatch):
     monkeypatch.setattr(login.keychain, "get", lambda account, service=login.keychain.SERVICE: None)
     assert login.resolve_password(prompt=False) is None
+
+
+def test_resolve_email_prefers_explicit(monkeypatch, tmp_path):
+    monkeypatch.setenv("FPL_ASSISTANT_HOME", str(tmp_path))
+    monkeypatch.delenv("FPL_EMAIL", raising=False)
+    assert login.resolve_email(email="  Me@Example.com  ") == "Me@Example.com"
+
+
+def test_resolve_email_from_config(monkeypatch, tmp_path):
+    monkeypatch.setenv("FPL_ASSISTANT_HOME", str(tmp_path))
+    monkeypatch.delenv("FPL_EMAIL", raising=False)
+    (tmp_path / "config.toml").write_text('email = "cfg@example.com"\n')
+    assert login.resolve_email() == "cfg@example.com"
+
+
+def test_resolve_email_falls_back_to_keychain(monkeypatch, tmp_path):
+    monkeypatch.setenv("FPL_ASSISTANT_HOME", str(tmp_path))
+    monkeypatch.delenv("FPL_EMAIL", raising=False)
+    monkeypatch.setattr(
+        login.keychain,
+        "get",
+        lambda account, service=login.keychain.SERVICE: (
+            "kc@example.com" if account == login.EMAIL_ACCOUNT else None
+        ),
+    )
+    assert login.resolve_email() == "kc@example.com"
+
+
+def test_run_login_fills_and_remembers_the_email(monkeypatch, tmp_path):
+    monkeypatch.setenv("FPL_ASSISTANT_HOME", str(tmp_path))
+    monkeypatch.delenv("FPL_EMAIL", raising=False)
+
+    saved: dict = {}
+    monkeypatch.setattr(
+        login.keychain,
+        "set",
+        lambda account, secret, service=login.keychain.SERVICE: (
+            saved.__setitem__(account, secret) is None
+        ),
+    )
+    captured: dict = {}
+
+    def fake_capture(**kwargs):
+        captured.update(kwargs)
+        return {
+            "refresh_token": "ref-1",
+            "access_token": "acc-1",
+            "expires_at": 9e9,
+            "profile": {"email": "Me@Example.com"},
+        }
+
+    monkeypatch.setattr(login, "capture_oidc_session", fake_capture)
+
+    summary = login.run_login(
+        email="me@example.com", password="pw", prompt=False, echo=lambda message: None
+    )
+
+    assert summary["signed_in"] is True
+    assert summary["email"] == "Me@Example.com"
+    assert captured["email"] == "me@example.com"  # username filled for the form
+    assert captured["password"] == "pw"
+    assert saved[login.EMAIL_ACCOUNT] == "Me@Example.com"  # remembered for next time
+    assert auth.load_tokens().refresh_token == "ref-1"

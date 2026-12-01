@@ -13,6 +13,7 @@ Every tool returns plain JSON-serialisable data.
 from __future__ import annotations
 
 import argparse
+import asyncio
 import difflib
 import os
 from datetime import UTC, datetime
@@ -27,6 +28,7 @@ from . import (
     draft,
     draftstrategy,
     footballdata,
+    keychain,
     scout,
     strength,
     teamnews,
@@ -47,12 +49,14 @@ from .fpl import (
     player_view,
     teams_by_id,
 )
+from .login import PASSWORD_ACCOUNT, PlaywrightMissing, resolve_email, run_login
 
 _AUTH_HINT = (
-    "Not signed in to FPL. Run `fpl login` once: it opens a browser, you log in "
-    "normally, and it stores a refresh token (in tokens.json, never in the repo) "
-    "that the tool rotates automatically from then on. Until then, the team tools "
-    "use your last completed gameweek and the free transfers are an estimate."
+    "Not signed in to FPL. Run `fpl login` once (or call the `fpl_login` tool): it "
+    "opens a browser, you log in normally, and it stores a refresh token (in the "
+    "macOS Keychain, never in the repo) that the tool rotates automatically from "
+    "then on. Until then, the team tools use your last completed gameweek and the "
+    "free transfers are an estimate."
 )
 
 INSTRUCTIONS = """\
@@ -215,6 +219,105 @@ async def auth_status() -> dict:
     to sign in; the team tools use public data until then.
     """
     return auth.status()
+
+
+@mcp.tool()
+async def login(
+    email: str | None = None,
+    force: bool = False,
+    timeout: float = 120.0,
+    headless: bool = False,
+) -> dict:
+    """Sign in to FPL for you, by driving a real browser window.
+
+    FPL's login sits behind a bot check that rejects a hidden browser, so this
+    opens Chromium in your desktop session and drives the real sign-in: if your
+    FPL password is already in the Keychain it is filled and submitted for you,
+    otherwise you type it in the window (and clear any check FPL asks for). The
+    refresh token it captures is stored in the Keychain, which is what the
+    authenticated tools read - so the team tools go live afterwards. This never
+    writes to your FPL account; it only signs in.
+
+    Normally takes 15-30 seconds (longer if FPL asks for a check). If it reports
+    ``already_signed_in`` and you want a fresh session, pass ``force=true``.
+    ``headless`` stays off because the bot check fails a hidden browser. To save
+    a password you would type, run ``fpl login --save-password`` once in a
+    terminal - the tool cannot capture what you type into the window.
+    """
+    if not force and auth.configured():
+        return {"signed_in": True, "already_signed_in": True, "auth": auth.status()}
+
+    messages: list[str] = []
+
+    def collect(message: str) -> None:
+        messages.append(message)
+        print(f"[fpl login] {message}", flush=True)
+
+    account_email = resolve_email(email=email, echo=collect)
+    try:
+        summary = await asyncio.to_thread(
+            run_login,
+            timeout=timeout,
+            headless=headless,
+            email=account_email,
+            password=None,  # the Keychain, if present; else type it in the window
+            prompt=False,  # no TTY in the service - never prompt
+            save_password=False,
+            echo=collect,
+        )
+    except PlaywrightMissing as exc:
+        return {
+            "signed_in": False,
+            "error": "playwright_missing",
+            "detail": str(exc),
+            "messages": messages,
+            "hint": "uv sync --extra login && uv run playwright install chromium",
+        }
+    except TimeoutError as exc:
+        timed_out = {
+            "signed_in": False,
+            "error": "timeout",
+            "detail": str(exc),
+            "messages": messages,
+            "auth": auth.status(),
+        }
+        if not account_email:
+            timed_out["hint"] = (
+                "No FPL email is stored, so the username could not be filled. Retry "
+                "with `email`, or set `email` in config / FPL_EMAIL, and type any "
+                "check FPL asks for in the window."
+            )
+        else:
+            timed_out["hint"] = (
+                "The window is open and the form is filled; finish any check FPL asks "
+                "for, or retry with a larger timeout."
+            )
+        return timed_out
+    except RuntimeError as exc:
+        return {
+            "signed_in": False,
+            "error": "failed",
+            "detail": str(exc),
+            "messages": messages,
+            "auth": auth.status(),
+        }
+
+    summary["messages"] = messages
+    summary["auth"] = auth.status()
+    return summary
+
+
+@mcp.tool()
+async def logout(forget_password: bool = False) -> dict:
+    """Sign out of FPL: drop the stored tokens (and, if asked, the password).
+
+    Until you sign in again the team tools fall back to public data (your last
+    completed gameweek). ``forget_password`` also removes the saved password from
+    the Keychain, so the next sign-in asks for it again.
+    """
+    forgotten = keychain.delete(PASSWORD_ACCOUNT) if forget_password else False
+    auth.clear_tokens()
+    return {"signed_out": True, "password_forgotten": forgotten, "auth": auth.status()}
 
 
 def _gw(event: dict | None) -> dict | None:

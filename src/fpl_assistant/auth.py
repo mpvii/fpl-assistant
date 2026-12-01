@@ -74,31 +74,47 @@ def tokens_path() -> Path:
     return home_dir() / "tokens.json"
 
 
-def load_tokens() -> Tokens | None:
-    raw = keychain.get(TOKEN_ACCOUNT)
-    if raw is None:
-        path = tokens_path()
-        if not path.exists():
-            return None
+def _token_sources():
+    """The raw stored token JSON, Keychain first, then the legacy file."""
+    yield keychain.get(TOKEN_ACCOUNT)
+    path = tokens_path()
+    if path.exists():
         try:
-            raw = path.read_text("utf-8")
+            yield path.read_text("utf-8")
         except OSError:
-            return None
-    try:
-        data = json.loads(raw)
-    except json.JSONDecodeError:
-        return None
-    return Tokens(
-        access_token=data.get("access_token") or "",
-        refresh_token=data.get("refresh_token") or None,
-        expires_at=float(data.get("expires_at") or 0.0),
-        id_token=data.get("id_token") or None,
-    )
+            return
+
+
+def load_tokens() -> Tokens | None:
+    for raw in _token_sources():
+        if not raw:
+            continue
+        try:
+            data = json.loads(raw)
+        except json.JSONDecodeError:
+            continue  # a truncated or corrupt item; try the next source
+        return Tokens(
+            access_token=data.get("access_token") or "",
+            refresh_token=data.get("refresh_token") or None,
+            expires_at=float(data.get("expires_at") or 0.0),
+            id_token=data.get("id_token") or None,
+        )
+    return None
 
 
 def save_tokens(tokens: Tokens) -> None:
-    """Persist the tokens, preferring the Keychain over a plaintext file."""
-    payload = json.dumps(tokens.as_dict())
+    """Persist the tokens, preferring the Keychain over a plaintext file.
+
+    The ``id_token`` is not stored: nothing reads it, and at a few kilobytes it
+    dominates the payload, which we keep small enough for ``security -i``.
+    """
+    payload = json.dumps(
+        {
+            "access_token": tokens.access_token,
+            "refresh_token": tokens.refresh_token,
+            "expires_at": tokens.expires_at,
+        }
+    )
     if keychain.set(TOKEN_ACCOUNT, payload) and keychain.get(TOKEN_ACCOUNT) == payload:
         try:
             tokens_path().unlink()  # never leave a plaintext copy behind

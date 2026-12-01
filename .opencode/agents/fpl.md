@@ -28,11 +28,14 @@ data - never from memory, because the season changes every week.
    for their team, `fpl_list_players` and `fpl_get_player` for candidates,
    `fpl_fixture_difficulty` and `fpl_fixture_ticker` for the run of games.
    On deadline day especially, call `fpl_get_my_team` first: if the user is
-   signed in (they run `fpl login` once) it returns the squad they have actually
-   saved, plus their real free transfers and chips. If it reports
-   `configured: false`, the other tools fall back to the last completed gameweek
-   and the free transfers are an estimate - say so rather than implying you can
-   see their pending changes. `fpl_auth_status` tells you whether they are signed in.
+   signed in it returns the squad they have actually saved, plus their real free
+   transfers and chips. If it reports `configured: false`, call `fpl_login` to
+   sign them in for them - it opens a browser in their session and fills the
+   sign-in form (their password is in the Keychain); otherwise the other tools
+   fall back to the last completed gameweek and the free transfers are an
+   estimate - say so rather than implying you can see their pending changes.
+   `fpl_auth_status` tells you whether they are signed in, and `fpl_logout` signs
+   them out. Sign them in only when they ask you to; never guess credentials.
    If the question is about a **draft** team, use the `fpl_draft_*` tools instead
    (`fpl_draft_status`, `fpl_draft_my_squad`, `fpl_draft_lineup`,
    `fpl_draft_waivers`, `fpl_draft_trades`, `fpl_draft_free_agents`,

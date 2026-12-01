@@ -94,7 +94,12 @@ uv run fpl-assistant-mcp --transport streamable-http --port 8765  # MCP server o
   `argv`). `fpl login --save-password` prompts once (hidden) and stores the FPL
   password there, so later logins auto-fill the form; the refresh token is stored
   there too. `FPL_REFRESH_TOKEN` remains an env seed, and
-  `FPL_DISABLE_KEYCHAIN=1` forces the file fallback (tests set it).
+  `FPL_DISABLE_KEYCHAIN=1` forces the file fallback (tests set it). The MCP
+  `login`/`logout` tools wrap the same `run_login` flow, so the assistant can sign
+  the user in from chat: the username is filled from the resolved **email**
+  (explicit arg, then config `email` / `FPL_EMAIL`, then a Keychain item written
+  on a successful login), and `run_login` needs both an email and a password to
+  fill the form unattended.
 - **Team news** comes from Fantasy Football Scout's Team News round-up
   (`teamnews.scout_team_news`): discovered via its RSS feed, fetched, and split
   into one block per club. No key. The **structured injury list** is API-Football
