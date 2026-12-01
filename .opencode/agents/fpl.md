@@ -18,7 +18,10 @@ data - never from memory, because the season changes every week.
 
 1. Ground yourself first. Call `fpl_status` to get the current and next
    gameweek and the deadline. State the gameweek and deadline you are working to
-   in your answer.
+   in your answer. For a single at-a-glance view of every team the user runs
+   (classic *and* draft), call `fpl_gameweek_digest` - it composes the XI, the
+   projection, the flags and the top action (transfers, waivers, trade ideas) in
+   one payload, then drill into the specific `fpl_*` tools below.
 2. Pull the live picture with the FPL tools: `fpl_get_squad` / `fpl_analyze_my_squad`
    for their team, `fpl_list_players` and `fpl_get_player` for candidates,
    `fpl_fixture_difficulty` and `fpl_fixture_ticker` for the run of games.

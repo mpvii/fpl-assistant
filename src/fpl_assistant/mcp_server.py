@@ -1021,6 +1021,142 @@ async def draft_rosters(
     return {"league_id": d["league_id"], "rosters": rosters}
 
 
+# --------------------------------------------------------------------------- #
+# Tool: gameweek digest - one call across your teams
+# --------------------------------------------------------------------------- #
+async def _classic_digest(horizon: int) -> dict:
+    """The classic gameweek digest, composed from the tools that already exist."""
+    settings = load_settings()
+    if not settings.entry_id:
+        return {
+            "configured": False,
+            "hint": "Set FPL_ENTRY_ID (or entry_id in config.toml) to include your classic team.",
+        }
+    eid = settings.entry_id
+    try:
+        view = await analyze_my_squad(eid, horizon)
+        swaps = await suggest_transfers(eid, horizon, limit=3)
+    except (AuthError, FetchError) as exc:
+        return {"configured": True, "error": "unreachable", "detail": str(exc)}
+
+    boot = await bootstrap()
+    nxt = next_gameweek(boot) or current_gameweek(boot)
+    manager = view.get("manager") or {}
+    return {
+        "configured": True,
+        "kind": "classic",
+        "entry_id": eid,
+        "team_name": manager.get("team_name"),
+        "manager": manager.get("manager"),
+        "gameweek": nxt.get("id") if nxt else view.get("gameweek"),
+        "deadline": nxt.get("deadline_time") if nxt else None,
+        "squad_gameweek": view.get("gameweek"),
+        "squad_source": view.get("squad_source"),
+        "bank": view.get("bank"),
+        "bank_source": view.get("bank_source"),
+        "free_transfers": view.get("free_transfers"),
+        "free_transfers_source": view.get("free_transfers_source"),
+        "chips_available": [
+            c.get("name") for c in (view.get("chips") or []) if c.get("status") == "available"
+        ],
+        "lineup": {
+            "formation": view.get("formation"),
+            "projected_points": view.get("projected_points"),
+            "captain": view.get("captain"),
+            "vice_captain": view.get("vice_captain"),
+            "starters": view.get("starters"),
+            "bench": view.get("bench"),
+        },
+        "flags": view.get("flagged_players"),
+        "top_transfers": swaps.get("top_transfers", []),
+        "notes": view.get("notes"),
+    }
+
+
+async def _draft_digest(horizon: int) -> dict:
+    """The draft gameweek digest, composed from the draft tools' own logic."""
+    settings = load_settings()
+    if not settings.draft_league_id:
+        return {"configured": False, "hint": _DRAFT_HINT}
+    try:
+        d = await _draft_context(None, None, horizon=horizon)
+    except (FetchError, ValueError) as exc:
+        return {"configured": True, "error": "unreachable", "detail": str(exc)}
+
+    fdr = d["context"]["avg_fdr_by_team"]
+    scorer = analyze.make_scorer(fdr)
+    lineup = draftstrategy.best_xi(d["my_squad"], scorer)
+    waivers = draftstrategy.waiver_recommendations(
+        d["my_squad"], d["free_agents"], scorer, fdr_by_team=fdr, limit=3
+    )
+    trades = draftstrategy.trade_proposals(
+        d["my_squad"], d["rivals"], scorer, fdr_by_team=fdr, limit=3
+    )
+    me = draft.entry_by_id(d["details"], d["entry_id"]) or {}
+    league = draft.league_meta(d["details"])
+    game = draft.game_state(d["snapshot"])
+    timings = game.get("next_event_timings") or {}
+    flags = [draftstrategy.player_row(p, scorer) for p in d["my_squad"] if p.get("status") != "a"]
+
+    notes: list[str] = []
+    if flags:
+        notes.append("Flagged: " + ", ".join(f["name"] for f in flags))
+    if me.get("waiver_pick"):
+        notes.append(
+            f"Waiver priority {me.get('waiver_pick')} of {len(draft.league_entries(d['details']))}"
+        )
+
+    return {
+        "configured": True,
+        "kind": "draft",
+        "league": {"id": league.get("id"), "name": league.get("name")},
+        "entry_id": d["entry_id"],
+        "team_name": me.get("entry_name"),
+        "manager": _manager_name(me),
+        "gameweek": game.get("next_event"),
+        "deadline": timings.get("deadline_time"),
+        "waivers_time": timings.get("waivers_time"),
+        "trades_time": timings.get("trades_time"),
+        "waiver_pick": me.get("waiver_pick"),
+        "lineup": {
+            "formation": lineup.get("formation"),
+            "projected_points": lineup.get("projected_points"),
+            "starters": lineup.get("starters"),
+            "bench": lineup.get("bench"),
+        },
+        "flags": flags,
+        "waivers": waivers.get("recommendations"),
+        "trade_ideas": trades.get("proposals", [])[:3],
+        "notes": notes,
+    }
+
+
+async def build_gameweek_digest(which: str = "all", horizon: int = 5) -> dict:
+    """Assemble the per-team gameweek digest (the ``gameweek_digest`` tool body)."""
+    requested = (which or "all").strip().lower()
+    teams: dict = {}
+    if requested in ("all", "classic", "fpl"):
+        teams["classic"] = await _classic_digest(horizon)
+    if requested in ("all", "draft"):
+        teams["draft"] = await _draft_digest(horizon)
+    if not teams:
+        raise ValueError("which must be one of: all, classic, draft")
+    return {"which": requested, "horizon": horizon, "teams": teams}
+
+
+@mcp.tool()
+async def gameweek_digest(which: str = "all", horizon: int = 5) -> dict:
+    """One-call gameweek digest for each of your teams (classic FPL and Draft).
+
+    Composes the essentials for the next deadline into a single payload: the XI
+    and its projection, flagged players, and the top action - transfer ideas for
+    the classic team, waiver claims and trade ideas for the draft team.
+    ``which`` is "all" (default), "classic" or "draft"; a team you have not
+    configured is reported as such rather than erroring.
+    """
+    return await build_gameweek_digest(which, horizon)
+
+
 def main() -> None:
     """Run the server: stdio by default, or HTTP for one shared process."""
     parser = argparse.ArgumentParser(

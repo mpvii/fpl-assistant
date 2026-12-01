@@ -196,6 +196,7 @@ The same tools are available as a CLI, handy for a quick look:
 
 ```sh
 uv run fpl status
+uv run fpl digest               # gameweek digest for every team you run
 uv run fpl squad
 uv run fpl login                # sign in via a browser (stores a refresh token)
 uv run fpl login --save-password  # ...and remember the password in the Keychain
@@ -244,6 +245,7 @@ uv run fpl draft-rosters         # every manager's draft squad
 | `analyze_my_squad` | Headline view: best XI, flags, fixtures, notes |
 | `optimize_lineup` | Best XI, bench order, captain and vice |
 | `suggest_transfers` | Ranked one-for-one transfers within budget |
+| `gameweek_digest` | One call across your teams: XI, flags, transfers/waivers/trades |
 | `league_table` | Mini-league standings |
 | `scout_report` | Status, news, scout risks/link for players |
 | `fetch_page` | Cleaned text from any scout/press web page |

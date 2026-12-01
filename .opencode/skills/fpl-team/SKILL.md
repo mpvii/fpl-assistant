@@ -11,6 +11,9 @@ every step every time.
 ## 1. Set the scene
 
 - `fpl_status` - current and next gameweek, and the deadline. Say both.
+- `fpl_gameweek_digest` - a single snapshot for every team you run (this classic
+  one *and* your draft team): the XI, projection, flags and the top moves. Use it
+  as the fast path, then drill into the tools below for the detail.
 - If no entry id is configured, tell the user how to set it (`FPL_ENTRY_ID` or
   `config.toml`) or find it with `scripts/find_entry.py`.
 - Free transfers and bank: when the user is signed in (`fpl login`) the tools read

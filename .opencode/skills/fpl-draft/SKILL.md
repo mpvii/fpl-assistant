@@ -27,6 +27,9 @@ and its own tools (`fpl_draft_*`). The important differences:
 - `fpl_draft_status` - league name/format, your rank and waiver priority, and
   the next gameweek's **deadline, waivers time and trades time** (they differ).
   State the deadline you are working to.
+- `fpl_gameweek_digest` - one snapshot across every team you run (classic *and*
+  draft): the XI, projection, flags, waiver calls and trade ideas in a single
+  call. Handy as the fast path before drilling into the `fpl_draft_*` tools.
 - If it errors, the draft league is not configured: set `FPL_DRAFT_LEAGUE_ID` and
   `FPL_DRAFT_ENTRY_ID` (or `draft_league_id` / `draft_entry_id` / `draft_team` in
   `config.toml`). The league id is the number in `.../league/<ID>/standings`.

@@ -188,6 +188,8 @@ async def _run(args: argparse.Namespace) -> None:
         )
     elif args.command == "draft-rosters":
         _print(await mcp_server.draft_rosters(args.league_id, args.entry_id, args.horizon))
+    elif args.command == "digest":
+        _print(await mcp_server.gameweek_digest(args.which, args.horizon))
     elif args.command == "page":
         _print(await scout.fetch_page_text(args.url, args.max_chars))
     else:  # pragma: no cover - argparse enforces known commands
@@ -321,6 +323,10 @@ def _build_parser() -> argparse.ArgumentParser:
         p.add_argument("--entry-id", type=int, default=None, dest="entry_id")
         p.add_argument("--horizon", type=int, default=5)
         p.add_argument("--limit", type=int, default=6)
+
+    p_digest = sub.add_parser("digest", help="Gameweek digest for each of your teams")
+    p_digest.add_argument("--which", choices=["all", "classic", "draft"], default="all")
+    p_digest.add_argument("--horizon", type=int, default=5)
 
     p_page = sub.add_parser("page", help="Fetch a page as text")
     p_page.add_argument("url")
