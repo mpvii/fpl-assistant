@@ -1,0 +1,89 @@
+"""Configuration: your entry id, cache location and fetch politeness.
+
+Everything is optional. Resolution order for each value is:
+
+1. the ``FPL_ASSISTANT_*`` environment variable,
+2. ``config.toml`` under ``FPL_ASSISTANT_HOME`` (default ``~/.config/fpl-assistant``),
+3. the built-in default.
+
+Nothing here is required for the read-only tools to work; only tools that need
+*your* team require an entry id.
+"""
+
+from __future__ import annotations
+
+import os
+import tomllib
+from dataclasses import dataclass, field
+from datetime import date
+from pathlib import Path
+
+APP_NAME = "fpl-assistant"
+DEFAULT_HOME = Path.home() / ".config" / APP_NAME
+DEFAULT_CACHE = Path.home() / ".cache" / APP_NAME
+DEFAULT_USER_AGENT = (
+    "fpl-assistant/0.1 "
+    "(+https://github.com/mpv/fpl-assistant; personal Fantasy Premier League helper)"
+)
+
+
+def home_dir() -> Path:
+    override = os.environ.get("FPL_ASSISTANT_HOME")
+    return Path(override).expanduser() if override else DEFAULT_HOME
+
+
+def current_season_start_year(today: date | None = None) -> int:
+    """Return the year the current FPL season started (e.g. 2026 for 2026/27)."""
+    today = today or date.today()
+    return today.year if today.month >= 7 else today.year - 1
+
+
+def _as_int(value: object) -> int | None:
+    if value in (None, "", 0, "0"):
+        return None
+    try:
+        return int(value)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return None
+
+
+@dataclass(frozen=True)
+class Settings:
+    entry_id: int | None = None
+    league_id: int | None = None
+    cache_dir: Path = field(default_factory=lambda: DEFAULT_CACHE)
+    cache_ttl: int = 1800
+    user_agent: str = DEFAULT_USER_AGENT
+    understat_season: int | None = None
+
+    def season(self) -> int:
+        return self.understat_season or current_season_start_year()
+
+
+def _load_file() -> dict:
+    path = home_dir() / "config.toml"
+    if not path.exists():
+        return {}
+    try:
+        with open(path, "rb") as fh:
+            return tomllib.load(fh)
+    except (OSError, tomllib.TOMLDecodeError):
+        return {}
+
+
+def load_settings() -> Settings:
+    data = _load_file()
+
+    cache_dir = os.environ.get("FPL_ASSISTANT_CACHE_DIR")
+    cache_ttl = os.environ.get("FPL_ASSISTANT_CACHE_TTL")
+
+    return Settings(
+        entry_id=_as_int(os.environ.get("FPL_ENTRY_ID") or data.get("entry_id")),
+        league_id=_as_int(os.environ.get("FPL_LEAGUE_ID") or data.get("league_id")),
+        cache_dir=Path(cache_dir).expanduser() if cache_dir else DEFAULT_CACHE,
+        cache_ttl=int(cache_ttl) if cache_ttl else int(data.get("cache_ttl") or 1800),
+        user_agent=data.get("user_agent") or os.environ.get("FPL_USER_AGENT") or DEFAULT_USER_AGENT,
+        understat_season=_as_int(
+            os.environ.get("FPL_UNDERSTAT_SEASON") or data.get("understat_season")
+        ),
+    )

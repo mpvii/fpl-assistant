@@ -1,0 +1,20 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+dist/
+build/
+.pytest_cache/
+.ruff_cache/
+
+# Local config & secrets (entry id, league id, none of it belongs in git)
+config.toml
+.env
+
+# Cached API responses
+.cache/
+
+# macOS
+.DS_Store

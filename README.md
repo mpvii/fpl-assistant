@@ -1,0 +1,203 @@
+# FPL Assistant
+
+A personal Fantasy Premier League assistant that knows your actual team and
+helps you pick a lineup and plan transfers using **live, up-to-date data**.
+
+It is built to run inside [OpenCode](https://opencode.ai): open OpenCode in this
+repo, pick the `fpl` agent, and just talk about your team. Under the hood a
+small Python service exposes the data and analysis as MCP tools; the agent is
+the part that reasons, explains and asks you the right questions.
+
+> Not affiliated with the Premier League or Fantasy Premier League. It reads
+> public endpoints and is for personal use.
+
+## What it does
+
+- **Your squad, live** - pulls your actual 15, plus bank, squad value and an
+  estimate of banked free transfers.
+- **Best XI** - picks the highest-scoring valid formation, with bench order,
+  captain and vice.
+- **Transfer ideas** - one-for-one swaps within your bank, ranked by projected
+  gain, with a clear "is this worth a -4 hit?" call and the reasoning (fixtures,
+  form, underlying numbers).
+- **Fixtures** - the next N games per team with FPL difficulty and an average.
+- **Scouting** - each player's status, news, FPL scout risk fields and scout
+  link, plus a page fetcher for scout articles and press conferences.
+- **A second opinion on the numbers** - Understat xG/xA/xGI per player and xG
+  for/against per team, alongside the FPL API's own expected stats.
+
+## Data sources
+
+1. **Official FPL API** (`fantasy.premierleague.com/api`) - the backbone:
+   players, prices, form, ICT, xG/xA, fixtures, ownership, your picks and history.
+2. **football-data.co.uk** - a reliable second statistical source: one CSV per
+   season, aggregated into an independent team table of points, goals, xG for
+   and against, shots on target and recent form.
+3. **The open web** - the agent uses web search plus the `fetch_page` tool to
+   read scout reports and press conferences for late injury news. (Understat
+   xG/xA/xGI per player is wired in too, but it is a best-effort scrape that
+   some networks block; the tools simply return nothing when it fails.)
+
+Everything is cached on disk with sensible TTLs and degrades to stale data
+rather than failing, so a flaky upstream never derails a team-selection chat.
+
+## Requirements
+
+- Python 3.11+ and [uv](https://docs.astral.sh/uv/)
+- [OpenCode](https://opencode.ai) V2 (for the agent/skill experience)
+
+## Setup
+
+```sh
+git clone git@github.com:mpvii/fpl-assistant.git
+cd fpl-assistant
+uv sync
+```
+
+### Find your FPL entry id
+
+Your entry (team) id is the number in your team's URL:
+
+```
+https://fantasy.premierleague.com/entry/1234567/event/13
+                                      ^^^^^^^
+```
+
+If you don't have it to hand, page through any mini-league you are in:
+
+```sh
+uv run scripts/find_entry.py --league <mini-league-id> --name "<your team name>"
+```
+
+### Point the tool at your team
+
+Copy `config.example.toml` to `~/.config/fpl-assistant/config.toml` and set
+`entry_id`, or set the environment variable:
+
+```sh
+export FPL_ENTRY_ID=1234567
+```
+
+The tools that need your team will otherwise ask you to set it.
+
+## Using it in OpenCode
+
+Open OpenCode **inside this repo** and select the `fpl` agent (Tab to switch
+agents, or set it as default). The project `opencode.json` starts the MCP server
+automatically, and the agent has two skills: `fpl-team` (squad/lineup/transfers)
+and `fpl-scout` (reports, news and the second statistical source).
+
+Things you can say:
+
+- "How's my team looking for the next gameweek?"
+- "Should I move on any of my defenders?"
+- "What's the best XI this week, and who should I captain?"
+- "Is X worth a -4 to bring in Y?"
+- "Any injury news on my flagged players?"
+
+The agent always states the gameweek and deadline, shows its reasoning, and
+recommends a primary option plus alternatives, not a single blind pick.
+
+> Want it in every project? Copy this repo's `opencode.json` `mcp.servers.fpl`
+> entry into your global `~/.config/opencode/opencode.json` with an absolute
+> `cwd` (the repo path), and copy `.opencode/agents` and `.opencode/skills` into
+> `~/.config/opencode/`. Project-local is the recommended default so your other
+> sessions are untouched.
+
+## Using it from the shell
+
+The same tools are available as a CLI, handy for a quick look:
+
+```sh
+uv run fpl status
+uv run fpl squad
+uv run fpl analyze
+uv run fpl lineup
+uv run fpl transfers --limit 5
+uv run fpl players --position MID --sort xgi90 --limit 10
+uv run fpl fixtures Arsenal --horizon 6
+uv run fpl table
+uv run fpl form Arsenal
+uv run fpl scout "Saka" "Palmer"
+uv run fpl understat --sort xgi90
+```
+
+## MCP tools
+
+| Tool | What it returns |
+| --- | --- |
+| `status` | Config, current/next gameweek and deadline |
+| `list_players` | Filtered, sorted players with live stats |
+| `get_player` | One player, recent history and upcoming fixtures |
+| `fixture_difficulty` | A team's next N fixtures and average difficulty |
+| `football_data_table` | Independent team table: points, xG, shots, form |
+| `team_form` | One team's season form from football-data.co.uk |
+| `get_entry` | Your manager summary, rank, bank, value, chips |
+| `get_squad` | Your current 15 with stats and captain/vice |
+| `analyze_my_squad` | Headline view: best XI, flags, fixtures, notes |
+| `optimize_lineup` | Best XI, bench order, captain and vice |
+| `suggest_transfers` | Ranked one-for-one transfers within budget |
+| `league_table` | Mini-league standings |
+| `scout_report` | Status, news, scout risks/link for players |
+| `fetch_page` | Cleaned text from any scout/press web page |
+| `understat_players` | Understat xG/xA/xGI per player |
+| `understat_teams` | Understat xG for/against per team |
+
+## How the scoring works
+
+```
+score(player) = expected_points(player) * fixture_factor(team) + form_bonus(player)
+```
+
+- `expected_points` prefers FPL's own `ep_next`, then `ep_this`, then points-per-game.
+- `fixture_factor` nudges players up on easy fixtures (difficulty < 3) and down
+  on hard ones.
+- `form_bonus` is a small additive term from recent form.
+
+`fixture_factor` and `form_bonus` are intentionally simple and inspectable - the
+idea is that the agent explains the reasoning and you argue with it, not that a
+black box tells you what to do.
+
+## Limitations
+
+- **Free transfers are an estimate.** The FPL API doesn't expose banked FTs, so
+  the tool reconstructs them from your history. Treat it as a guide.
+- **Sell prices are approximated** at current price (purchase prices aren't in
+  the public API).
+- **Understat is a best-effort scrape.** Some networks block it; when that
+  happens the Understat tools return an empty result and everything else keeps
+  working. The FPL API's own expected stats and football-data.co.uk cover the
+  need.
+- This is decision support. No tool knows what will happen on Saturday.
+
+## Development
+
+```sh
+uv run pytest      # unit tests (pure logic, no network)
+uv run ruff check  # lint
+uv run ruff format # format
+```
+
+## Layout
+
+```
+src/fpl_assistant/
+  config.py       entry id, cache location, season
+  http.py         cached, polite HTTP
+  fpl.py          official FPL API client + derived helpers
+  footballdata.py football-data.co.uk source (xG, shots, form)
+  understat.py    Understat xG/xA/xGI source (best-effort)
+  scout.py        scout fields + readable page text
+  analyze.py      lineup, squad and transfer logic
+  mcp_server.py   the MCP tools
+  cli.py          the human CLI
+.opencode/
+  agents/fpl.md   the OpenCode agent
+  skills/         fpl-team and fpl-scout skills
+scripts/find_entry.py
+tests/
+```
+
+## License
+
+MIT - see [LICENSE](LICENSE).

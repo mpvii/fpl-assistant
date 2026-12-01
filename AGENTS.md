@@ -1,0 +1,53 @@
+# FPL Assistant - repository guide
+
+A personal Fantasy Premier League assistant: a Python service that exposes live
+FPL data and analysis as MCP tools, wrapped in an OpenCode agent and two skills.
+
+## What lives where
+
+```
+src/fpl_assistant/     the Python package
+  config.py            entry id, cache location, season
+  http.py              cached, polite HTTP (httpx)
+  fpl.py               official FPL API + derived helpers
+  footballdata.py      football-data.co.uk (xG, shots, form) - the 2nd source
+  understat.py         Understat xG/xA/xGI - best-effort, may return empty
+  scout.py             scout fields + readable page text
+  analyze.py           lineup, squad and transfer logic (pure, unit-tested)
+  mcp_server.py        the MCP tools (MCPServer from mcp>=2)
+  cli.py               the `fpl` command for humans
+.opencode/
+  agents/fpl.md        the OpenCode agent (primary, no edit/shell)
+  skills/fpl-team/     squad, lineup, transfers
+  skills/fpl-scout/    news, scout reports, second opinions
+opencode.json          starts the MCP server, sets the default agent
+tests/                 pure-logic tests, no network
+scripts/find_entry.py  find your entry id from a mini-league
+```
+
+## Conventions
+
+- Python 3.11+, `uv` for everything. `requires-python = ">=3.11"`.
+- Keep `analyze.py` pure: it takes plain dicts so it can be tested offline.
+  Network access belongs in `fpl.py`, `footballdata.py`, `understat.py`, `scout.py`.
+- Every network failure degrades to cached/stale data or an empty result, never
+  a crash mid-conversation.
+- The MCP SDK is **v2** (`from mcp.server import MCPServer`), not `FastMCP`.
+
+## Commands
+
+```sh
+uv sync                 # install
+uv run pytest           # tests (offline)
+uv run ruff check .     # lint
+uv run ruff format .    # format
+uv run fpl status       # hit the live API
+uv run fpl-assistant-mcp # run the MCP server on stdio
+```
+
+## Notes
+
+- The `opencode.json` MCP entry uses an absolute `uv` path for reliability under
+  OpenCode's process environment. Adjust if `uv` is not at `/opt/homebrew/bin/uv`.
+- Personal identifiers (entry id, league id) are never committed: they live in
+  `~/.config/fpl-assistant/config.toml` or the environment.

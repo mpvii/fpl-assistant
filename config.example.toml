@@ -1,0 +1,18 @@
+# Copy to config.toml (git-ignored) OR set the matching environment variables.
+# The file lives at ~/.config/fpl-assistant/config.toml by default, or wherever
+# FPL_ASSISTANT_HOME points.
+
+# Your FPL entry (team) id. Find it in the URL of your team page:
+#   https://fantasy.premierleague.com/entry/<THIS NUMBER>/event/13
+# Or run: uv run scripts/find_entry.py --league <mini-league-id> --name "<your team name>"
+entry_id = 0
+
+# Optional: a mini-league id you want quick standings for.
+league_id = 0
+
+# Seconds a cached API response stays fresh. 1800 = 30 minutes.
+cache_ttl = 1800
+
+# Optional: force a specific Understat season (the year the season started).
+# Left unset, the current season is derived from today's date.
+# understat_season = 2026

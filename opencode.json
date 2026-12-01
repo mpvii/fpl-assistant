@@ -1,0 +1,17 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "default_agent": "fpl",
+  "mcp": {
+    "servers": {
+      "fpl": {
+        "type": "local",
+        "command": ["/opt/homebrew/bin/uv", "run", "--quiet", "fpl-assistant-mcp"],
+        "cwd": ".",
+        "codemode": false,
+        "environment": {
+          "PATH": "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
+        }
+      }
+    }
+  }
+}

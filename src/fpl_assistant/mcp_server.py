@@ -1,0 +1,413 @@
+"""The MCP surface: the tools an agent (or the CLI) calls.
+
+Run it over stdio with ``fpl-assistant-mcp`` or ``python -m fpl_assistant.mcp_server``.
+
+Tool names here become ``fpl_<name>`` when OpenCode connects (server name
+``fpl``), and in the default Code Mode they appear as ``tools.fpl.<name>``.
+Every tool returns plain JSON-serialisable data.
+"""
+
+from __future__ import annotations
+
+import difflib
+
+from mcp.server import MCPServer
+
+from . import analyze, footballdata, scout, understat
+from .config import load_settings
+from .fpl import (
+    average_difficulty,
+    bootstrap,
+    current_gameweek,
+    element_summary,
+    elements,
+    entry,
+    entry_history,
+    fixtures,
+    league_standings,
+    next_gameweek,
+    player_view,
+    team_fixture_difficulty,
+    teams_by_id,
+)
+
+INSTRUCTIONS = """\
+This server gives live Fantasy Premier League data and analysis.
+
+Data sources: the official FPL API (stats, xG/xA, prices, fixtures, scout
+fields), Understat (a second xG/xA source), and a page fetcher for scout
+articles and press conferences found with web search.
+
+Ground rules when advising on a team:
+- Always prefer live tool data over memory; the season changes every week.
+- State the gameweek and the deadline you are working to.
+- Show your reasoning: fixtures, form, minutes security, price, and flags.
+- Recommend, do not gamble: name a primary option and one or two alternatives,
+  and say what would change your mind (injury news, price rise, rotation).
+- For transfers, respect the bank and any -4 hit; justify why a hit pays back.
+- Fetch the scout link or a press conference when a player's status is unclear.
+
+Set the FPL_ENTRY_ID environment variable (or entry_id in config.toml) so tools
+default to your team.
+"""
+
+mcp = MCPServer("fpl", instructions=INSTRUCTIONS)
+
+
+# --------------------------------------------------------------------------- #
+# Helpers
+# --------------------------------------------------------------------------- #
+def _resolve_entry(entry_id: int | None) -> int:
+    resolved = entry_id or load_settings().entry_id
+    if not resolved:
+        raise ValueError(
+            "No entry id. Set FPL_ENTRY_ID (or entry_id in config.toml), or pass entry_id. "
+            "Find it in your team URL: fantasy.premierleague.com/entry/<ID>/event/<gw>"
+        )
+    return int(resolved)
+
+
+def _full_name(element: dict) -> str:
+    return f"{element.get('first_name', '')} {element.get('second_name', '')}".strip()
+
+
+def _find_element(boot: dict, ref: str | int) -> dict:
+    by_id = {e["id"]: e for e in elements(boot)}
+    if isinstance(ref, int) or str(ref).isdigit():
+        element = by_id.get(int(ref))
+        if element:
+            return element
+        raise ValueError(f"No player with id {ref}")
+
+    query = str(ref).lower().strip()
+    for element in elements(boot):
+        names = {str(element.get("web_name", "")).lower(), _full_name(element).lower()}
+        if query in names:
+            return element
+    # substring, then fuzzy
+    for element in elements(boot):
+        blob = f"{_full_name(element)} {element.get('web_name', '')}".lower()
+        if query in blob:
+            return element
+    names = [_full_name(e) for e in elements(boot)]
+    close = difflib.get_close_matches(str(ref), names, n=1, cutoff=0.6)
+    if close:
+        target = close[0].lower()
+        for element in elements(boot):
+            if _full_name(element).lower() == target:
+                return element
+    raise ValueError(f"No player matching '{ref}'")
+
+
+def _view(boot: dict, element: dict) -> dict:
+    return player_view(element, teams_by_id(boot))
+
+
+# --------------------------------------------------------------------------- #
+# Tools: gameweek & status
+# --------------------------------------------------------------------------- #
+@mcp.tool()
+async def status() -> dict:
+    """Report configuration and the current/next gameweek, plus the next deadline."""
+    settings = load_settings()
+    boot = await bootstrap()
+    cur = current_gameweek(boot)
+    nxt = next_gameweek(boot)
+    return {
+        "entry_id_configured": settings.entry_id,
+        "league_id_configured": settings.league_id,
+        "cache_dir": str(settings.cache_dir),
+        "total_players": len(elements(boot)),
+        "current_gameweek": _gw(cur),
+        "next_gameweek": _gw(nxt),
+    }
+
+
+def _gw(event: dict | None) -> dict | None:
+    if not event:
+        return None
+    return {
+        "id": event.get("id"),
+        "name": event.get("name"),
+        "deadline_time": event.get("deadline_time"),
+        "finished": event.get("finished"),
+        "average_entry_score": event.get("average_entry_score"),
+        "highest_score": event.get("highest_score"),
+    }
+
+
+# --------------------------------------------------------------------------- #
+# Tools: players & fixtures
+# --------------------------------------------------------------------------- #
+@mcp.tool()
+async def list_players(
+    position: str | None = None,
+    team: str | None = None,
+    max_price: float | None = None,
+    min_price: float | None = None,
+    max_ownership: float | None = None,
+    min_minutes: int | None = None,
+    sort: str = "total_points",
+    limit: int = 25,
+    available_only: bool = True,
+) -> dict:
+    """List players with live stats, filtered and sorted.
+
+    position: GKP/DEF/MID/FWD. team: full or short name (e.g. Arsenal or ARS).
+    sort: any stat field, e.g. total_points, form, ict_index, xgi, xgi90,
+    selected_by_percent, ep_next, now_cost via 'price'. available_only drops
+    injured/suspended players.
+    """
+    boot = await bootstrap()
+    teams = teams_by_id(boot)
+    views = [player_view(e, teams) for e in elements(boot)]
+    from .fpl import filter_players, sort_players
+
+    filtered = filter_players(
+        views,
+        position=position,
+        team=team,
+        max_price=max_price,
+        min_price=min_price,
+        max_ownership=max_ownership,
+        min_minutes=min_minutes,
+        available_only=available_only,
+    )
+    key = "price" if sort in ("price", "cost") else sort
+    ranked = sort_players(filtered, key=key, desc=True)
+    return {"count": len(filtered), "players": ranked[:limit]}
+
+
+@mcp.tool()
+async def get_player(player: str) -> dict:
+    """Full detail for one player by id or name, including recent gameweek history."""
+    boot = await bootstrap()
+    element = _find_element(boot, player)
+    view = _view(boot, element)
+    summary = await element_summary(element["id"])
+    history = [
+        {
+            "gameweek": row.get("round"),
+            "opponent_team": row.get("opponent_team"),
+            "points": row.get("total_points"),
+            "minutes": row.get("minutes"),
+            "goals": row.get("goals_scored"),
+            "assists": row.get("assists"),
+            "bps": row.get("bps"),
+            "value": (row.get("value") or 0) / 10.0,
+        }
+        for row in summary.get("history", [])[-6:]
+    ]
+    upcoming = summary.get("fixtures", [])[:6]
+    return {"player": view, "recent": history, "upcoming_fixtures": upcoming}
+
+
+@mcp.tool()
+async def fixture_difficulty(team: str, horizon: int = 6) -> dict:
+    """Next N fixtures and average difficulty for a team (difficulty is FPL's 1-5)."""
+    boot = await bootstrap()
+    teams = teams_by_id(boot)
+    match = next(
+        (t for t in teams.values() if team in (t["name"], t["short_name"])),
+        None,
+    )
+    if not match:
+        raise ValueError(f"No team matching '{team}'")
+    fixtures_list = await fixtures()
+    nxt = next_gameweek(boot) or current_gameweek(boot) or {"id": 1}
+    rows = team_fixture_difficulty(fixtures_list, teams, match["id"], nxt["id"], horizon)
+    return {
+        "team": match["name"],
+        "from_gameweek": nxt["id"],
+        "fixtures": rows,
+        "average_difficulty": average_difficulty(rows),
+    }
+
+
+# --------------------------------------------------------------------------- #
+# Tools: my team
+# --------------------------------------------------------------------------- #
+@mcp.tool()
+async def get_entry(entry_id: int | None = None) -> dict:
+    """Your manager summary: team name, overall rank, total points, bank and value."""
+    eid = _resolve_entry(entry_id)
+    info = await entry(eid)
+    history = await entry_history(eid)
+    current = history.get("current", [])
+    last = current[-1] if current else {}
+    manager = (f"{info.get('player_first_name', '')} {info.get('player_last_name', '')}").strip()
+    return {
+        "entry_id": eid,
+        "team_name": info.get("name"),
+        "manager": manager,
+        "overall_points": info.get("summary_overall_points"),
+        "overall_rank": info.get("summary_overall_rank"),
+        "bank": round((last.get("bank") or info.get("last_deadline_bank") or 0) / 10.0, 1),
+        "squad_value": round((last.get("value") or info.get("last_deadline_value") or 0) / 10.0, 1),
+        "free_transfers_estimate": analyze.estimate_free_transfers(history),
+        "chips_used": [c.get("name") for c in history.get("chips", [])],
+    }
+
+
+@mcp.tool()
+async def get_squad(entry_id: int | None = None, gameweek: int | None = None) -> dict:
+    """Your current 15, with each player's live stats and captain/vice flags."""
+    eid = _resolve_entry(entry_id)
+    data = await analyze.fetch_squad(eid, gameweek)
+    return {
+        "entry_id": eid,
+        "gameweek": data["gameweek"],
+        "bank": round((data["entry_history"].get("bank") or 0) / 10.0, 1),
+        "squad_value": round((data["entry_history"].get("value") or 0) / 10.0, 1),
+        "squad": data["squad"],
+    }
+
+
+@mcp.tool()
+async def analyze_my_squad(entry_id: int | None = None, horizon: int = 5) -> dict:
+    """The headline view of your team: best XI, formation, flags, fixtures, notes."""
+    return await analyze.analyze_squad(_resolve_entry(entry_id), horizon)
+
+
+@mcp.tool()
+async def optimize_lineup(entry_id: int | None = None, horizon: int = 5) -> dict:
+    """Best valid starting XI, bench order, captain and vice for the next gameweek."""
+    eid = _resolve_entry(entry_id)
+    context = await analyze.load_context(horizon)
+    squad_data = await analyze.fetch_squad(eid)
+    scorer = analyze.make_scorer(context["avg_fdr_by_team"])
+    result = analyze.optimize_lineup(squad_data["squad"], scorer)
+    result["gameweek"] = context["next_gameweek"] or context["current_gameweek"]
+    return result
+
+
+@mcp.tool()
+async def suggest_transfers(
+    entry_id: int | None = None,
+    horizon: int = 5,
+    limit: int = 8,
+    bank: float | None = None,
+    min_minutes: int = 270,
+) -> dict:
+    """One-for-one transfer suggestions within budget, ranked by projected gain.
+
+    Fetches your squad and bank automatically; override bank to model a scenario.
+    """
+    eid = _resolve_entry(entry_id)
+    context = await analyze.load_context(horizon)
+    squad_data = await analyze.fetch_squad(eid)
+    resolved_bank = bank
+    if resolved_bank is None:
+        resolved_bank = round((squad_data["entry_history"].get("bank") or 0) / 10.0, 1)
+    result = analyze.suggest_transfers(
+        squad_data["squad"],
+        context["views"],
+        context["avg_fdr_by_team"],
+        bank=resolved_bank,
+        limit=limit,
+        min_minutes=min_minutes,
+    )
+    result["gameweek"] = context["next_gameweek"] or context["current_gameweek"]
+    return result
+
+
+@mcp.tool()
+async def league_table(league_id: int | None = None, page: int = 1) -> dict:
+    """Mini-league standings for a classic league id (defaults to your configured league)."""
+    lid = league_id or load_settings().league_id
+    if not lid:
+        raise ValueError("No league id. Pass league_id or set FPL_LEAGUE_ID / league_id.")
+    data = await league_standings(int(lid), page)
+    league = data.get("league", {})
+    standings = data.get("standings", {})
+    return {
+        "league": {"id": league.get("id"), "name": league.get("name")},
+        "has_next": standings.get("has_next"),
+        "page": standings.get("page"),
+        "results": [
+            {
+                "rank": row.get("rank"),
+                "entry": row.get("entry"),
+                "team_name": row.get("entry_name"),
+                "manager": row.get("player_name"),
+                "total": row.get("total"),
+                "event_total": row.get("event_total"),
+            }
+            for row in standings.get("results", [])
+        ],
+    }
+
+
+# --------------------------------------------------------------------------- #
+# Tools: scouting & second source
+# --------------------------------------------------------------------------- #
+@mcp.tool()
+async def scout_report(players: list[str]) -> dict:
+    """Scout-oriented view for players by id or name: risk flags, news and scout link.
+
+    Follow the returned scout_news_link with fetch_page for the full report.
+    """
+    boot = await bootstrap()
+    reports = []
+    for ref in players:
+        try:
+            reports.append(scout.scout_report(_view(boot, _find_element(boot, ref))))
+        except ValueError as exc:
+            reports.append({"query": ref, "error": str(exc)})
+    return {"reports": reports}
+
+
+@mcp.tool()
+async def fetch_page(url: str, max_chars: int = 8000) -> dict:
+    """Fetch a web page and return cleaned readable text (for scout reports/pressers)."""
+    return await scout.fetch_page_text(url, max_chars)
+
+
+@mcp.tool()
+async def football_data_table() -> dict:
+    """Independent team table from football-data.co.uk: points, goals, xG, shots, form."""
+    table = await footballdata.team_table()
+    return {"source": "football-data.co.uk", "teams": table}
+
+
+@mcp.tool()
+async def team_form(team: str) -> dict:
+    """Season-to-date league form for a team: points, goals, xG for/against, last-5."""
+    table = await footballdata.team_table()
+    key = footballdata.team_key(team)
+    row = next(
+        (t for t in table if footballdata.team_key(t["team"]) == key),
+        None,
+    ) or next(
+        (t for t in table if key and key in footballdata.team_key(t["team"])),
+        None,
+    )
+    if not row:
+        raise ValueError(f"No team matching '{team}' in football-data.co.uk")
+    return row
+
+
+@mcp.tool()
+async def understat_players(sort: str = "xgi", limit: int = 25, min_minutes: int = 270) -> dict:
+    """Understat per-player xG/xA/xGI (a second source alongside the FPL API)."""
+    players = await understat.league_players()
+    pool = [p for p in players if (p.get("minutes") or 0) >= min_minutes]
+    valid = ("xg", "xa", "xgi", "xg90", "xa90", "xgi90", "goals", "assists")
+    key = sort if sort in valid else "xgi"
+    pool.sort(key=lambda p: p.get(key) or 0, reverse=True)
+    return {"source": "understat", "count": len(pool), "players": pool[:limit]}
+
+
+@mcp.tool()
+async def understat_teams(limit: int = 20) -> dict:
+    """Understat per-team xG for/against and xG difference (attacking/defensive strength)."""
+    teams = await understat.league_teams()
+    return {"source": "understat", "teams": teams[:limit]}
+
+
+def main() -> None:
+    mcp.run(transport="stdio")
+
+
+if __name__ == "__main__":
+    main()

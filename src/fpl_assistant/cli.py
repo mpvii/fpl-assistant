@@ -1,0 +1,170 @@
+"""A small command-line front end over the same tools the MCP server exposes.
+
+Handy for eyeballing output or wiring into a cron/notify job without an agent:
+
+    fpl status
+    fpl players --position MID --sort xgi90 --limit 10
+    fpl squad                 # uses FPL_ENTRY_ID
+    fpl transfers
+    fpl understat --sort xgi90
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import json
+from typing import Any
+
+from . import analyze, mcp_server, scout
+from .config import load_settings
+from .fpl import (
+    average_difficulty,
+    bootstrap,
+    current_gameweek,
+    elements,
+    entry,
+    fixtures,
+    league_standings,
+    next_gameweek,
+    player_view,
+    team_fixture_difficulty,
+    teams_by_id,
+)
+
+
+def _print(data: Any) -> None:
+    print(json.dumps(data, indent=2, default=str))
+
+
+async def _run(args: argparse.Namespace) -> None:
+    settings = load_settings()
+
+    if args.command == "status":
+        _print(await mcp_server.status())
+    elif args.command == "players":
+        from .fpl import filter_players, sort_players
+
+        boot = await bootstrap()
+        teams = teams_by_id(boot)
+        views = [player_view(e, teams) for e in elements(boot)]
+        filtered = filter_players(
+            views,
+            position=args.position,
+            team=args.team,
+            max_price=args.max_price,
+            min_minutes=args.min_minutes,
+            available_only=not args.include_flagged,
+        )
+        key = "price" if args.sort in ("price", "cost") else args.sort
+        _print({"count": len(filtered), "players": sort_players(filtered, key, True)[: args.limit]})
+    elif args.command == "player":
+        _print(await mcp_server.get_player(args.player))
+    elif args.command == "fixtures":
+        _print(await mcp_server.fixture_difficulty(args.team, args.horizon))
+    elif args.command == "table":
+        _print(await mcp_server.football_data_table())
+    elif args.command == "form":
+        _print(await mcp_server.team_form(args.team))
+    elif args.command == "squad":
+        _print(await mcp_server.get_squad(args.entry_id, args.gameweek))
+    elif args.command == "analyze":
+        _print(await mcp_server.analyze_my_squad(args.entry_id, args.horizon))
+    elif args.command == "lineup":
+        _print(await mcp_server.optimize_lineup(args.entry_id, args.horizon))
+    elif args.command == "transfers":
+        _print(
+            await mcp_server.suggest_transfers(args.entry_id, args.horizon, args.limit, args.bank)
+        )
+    elif args.command == "league":
+        _print(await mcp_server.league_table(args.league_id, args.page))
+    elif args.command == "scout":
+        _print(await mcp_server.scout_report(args.players))
+    elif args.command == "understat":
+        _print(await mcp_server.understat_players(args.sort, args.limit, args.min_minutes))
+    elif args.command == "understat-teams":
+        _print(await mcp_server.understat_teams(args.limit))
+    elif args.command == "page":
+        _print(await scout.fetch_page_text(args.url, args.max_chars))
+    else:  # pragma: no cover - argparse enforces known commands
+        raise SystemExit(f"unknown command {args.command!r}")
+
+    _ = (
+        entry,
+        fixtures,
+        league_standings,
+        current_gameweek,
+        next_gameweek,
+        team_fixture_difficulty,
+        average_difficulty,
+        analyze,
+        settings,
+    )
+
+
+def _build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="fpl", description="Fantasy Premier League assistant")
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    sub.add_parser("status", help="Config and current/next gameweek")
+
+    p_players = sub.add_parser("players", help="List players")
+    p_players.add_argument("--position", choices=["GKP", "DEF", "MID", "FWD"])
+    p_players.add_argument("--team")
+    p_players.add_argument("--max-price", type=float, dest="max_price")
+    p_players.add_argument("--min-minutes", type=int, default=None, dest="min_minutes")
+    p_players.add_argument("--sort", default="total_points")
+    p_players.add_argument("--limit", type=int, default=25)
+    p_players.add_argument("--include-flagged", action="store_true")
+
+    p_player = sub.add_parser("player", help="One player's detail")
+    p_player.add_argument("player")
+
+    p_fix = sub.add_parser("fixtures", help="A team's upcoming fixtures")
+    p_fix.add_argument("team")
+    p_fix.add_argument("--horizon", type=int, default=6)
+
+    sub.add_parser("table", help="Independent team table (football-data.co.uk)")
+
+    p_form = sub.add_parser("form", help="A team's season form (football-data.co.uk)")
+    p_form.add_argument("team")
+
+    for name in ("squad", "analyze", "lineup", "transfers"):
+        p = sub.add_parser(name)
+        p.add_argument("--entry-id", type=int, default=None)
+        p.add_argument("--horizon", type=int, default=5)
+        if name == "squad":
+            p.add_argument("--gameweek", type=int, default=None)
+        if name == "transfers":
+            p.add_argument("--limit", type=int, default=8)
+            p.add_argument("--bank", type=float, default=None)
+
+    p_league = sub.add_parser("league", help="Mini-league standings")
+    p_league.add_argument("--league-id", type=int, default=None)
+    p_league.add_argument("--page", type=int, default=1)
+
+    p_scout = sub.add_parser("scout", help="Scout report for players")
+    p_scout.add_argument("players", nargs="+")
+
+    p_us = sub.add_parser("understat", help="Understat player xG/xA")
+    p_us.add_argument("--sort", default="xgi")
+    p_us.add_argument("--limit", type=int, default=25)
+    p_us.add_argument("--min-minutes", type=int, default=270, dest="min_minutes")
+
+    p_ust = sub.add_parser("understat-teams", help="Understat team xG for/against")
+    p_ust.add_argument("--limit", type=int, default=20)
+
+    p_page = sub.add_parser("page", help="Fetch a page as text")
+    p_page.add_argument("url")
+    p_page.add_argument("--max-chars", type=int, default=8000, dest="max_chars")
+
+    return parser
+
+
+def main() -> None:
+    args = _build_parser().parse_args()
+    asyncio.run(_run(args))
+
+
+if __name__ == "__main__":
+    main()
