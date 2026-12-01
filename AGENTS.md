@@ -13,6 +13,7 @@ src/fpl_assistant/     the Python package
   footballdata.py      football-data.co.uk (xG, shots, form) - the 2nd source
   understat.py         Understat xG/xA/xGI - best-effort, may return empty
   scout.py             scout fields + readable page text
+  state.py             your recorded free transfers / bank (persists)
   analyze.py           lineup, squad and transfer logic (pure, unit-tested)
   mcp_server.py        the MCP tools (MCPServer from mcp>=2)
   cli.py               the `fpl` command for humans

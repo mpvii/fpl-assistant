@@ -20,6 +20,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
+from . import state
 from .fpl import (
     average_difficulty,
     bootstrap,
@@ -250,8 +251,22 @@ async def analyze_squad(entry_id: int, horizon: int = 5) -> dict:
 
     lineup = optimize_lineup(squad, scorer)
     hist = squad_data["entry_history"]
-    bank = round((hist.get("bank") or 0) / 10.0, 1)
+    manual = state.load_state()
+
+    live_bank = round((hist.get("bank") or 0) / 10.0, 1)
+    if live_bank:
+        bank, bank_source = live_bank, "api"
+    elif manual.bank is not None:
+        bank, bank_source = manual.bank, "manual"
+    else:
+        bank, bank_source = 0.0, "unknown"
     value = round((hist.get("value") or 0) / 10.0, 1)
+
+    ft_estimate = estimate_free_transfers(history)
+    if manual.free_transfers is not None:
+        free_transfers, ft_source = manual.free_transfers, "manual"
+    else:
+        free_transfers, ft_source = ft_estimate, "estimate"
 
     flagged = [
         {
@@ -275,8 +290,11 @@ async def analyze_squad(entry_id: int, horizon: int = 5) -> dict:
         "manager": _manager_line(entry_info, history),
         "gameweek": squad_data["gameweek"],
         "bank": bank,
+        "bank_source": bank_source,
         "squad_value": value,
-        "free_transfers_estimate": estimate_free_transfers(history),
+        "free_transfers": free_transfers,
+        "free_transfers_source": ft_source,
+        "free_transfers_estimate": ft_estimate,
         "formation": lineup.get("formation"),
         "projected_points": best_xi_value,
         "captain": lineup.get("captain"),

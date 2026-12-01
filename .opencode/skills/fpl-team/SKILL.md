@@ -13,6 +13,10 @@ every step every time.
 - `fpl_status` - current and next gameweek, and the deadline. Say both.
 - If no entry id is configured, tell the user how to set it (`FPL_ENTRY_ID` or
   `config.toml`) or find it with `scripts/find_entry.py`.
+- If the user tells you their **free-transfer count or bank**, call
+  `fpl_set_state` so every later tool uses the truth (`fpl_clear_state` returns
+  to the estimate). `fpl_analyze_my_squad` reports whether the number is
+  `manual` or an `estimate` - believe the manual one.
 
 ## 2. See the squad
 
@@ -34,8 +38,9 @@ every step every time.
   - Prefer **one well-reasoned move** over a scattergun of hits.
   - A -4 is worth it when the gain clears the hit over the next couple of
     gameweeks, or when the move is a genuine long-term fix.
-  - Watch the **free-transfer count** (it is an estimate - say so) and the
-    **bank**; a move that leaves no money for next week may not be worth it.
+  - Watch the **free-transfer count** and the **bank**; a move that leaves no
+    money for next week may not be worth it. Free transfers are an estimate
+    unless recorded - say which it is.
   - Check **fixtures**: a good player with a brutal run is not a good buy now.
 
 ## 5. Bring in a second opinion

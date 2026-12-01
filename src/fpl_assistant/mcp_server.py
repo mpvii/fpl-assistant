@@ -13,7 +13,7 @@ import difflib
 
 from mcp.server import MCPServer
 
-from . import analyze, footballdata, scout, understat
+from . import analyze, footballdata, scout, state, understat
 from .config import load_settings
 from .fpl import (
     average_difficulty,
@@ -47,6 +47,9 @@ Ground rules when advising on a team:
   and say what would change your mind (injury news, price rise, rotation).
 - For transfers, respect the bank and any -4 hit; justify why a hit pays back.
 - Fetch the scout link or a press conference when a player's status is unclear.
+- The FPL API does not expose banked free transfers; the tools estimate them.
+  If the user tells you their real free-transfer count or budget, call set_state
+  to record it so every later tool uses the truth.
 
 Set the FPL_ENTRY_ID environment variable (or entry_id in config.toml) so tools
 default to your team.
@@ -104,6 +107,25 @@ def _view(boot: dict, element: dict) -> dict:
     return player_view(element, teams_by_id(boot))
 
 
+def _resolve_bank(live_bank: float) -> tuple[float, str]:
+    """Live bank wins; a manually recorded bank is only a fallback."""
+    if live_bank:
+        return live_bank, "api"
+    manual = state.load_state().bank
+    if manual is not None:
+        return manual, "manual"
+    return 0.0, "unknown"
+
+
+def _resolve_free_transfers(history: dict) -> tuple[int, str, int]:
+    """Manual free transfers win; otherwise fall back to the estimate."""
+    estimate = analyze.estimate_free_transfers(history)
+    manual = state.load_state().free_transfers
+    if manual is not None:
+        return manual, "manual", estimate
+    return estimate, "estimate", estimate
+
+
 # --------------------------------------------------------------------------- #
 # Tools: gameweek & status
 # --------------------------------------------------------------------------- #
@@ -114,6 +136,7 @@ async def status() -> dict:
     boot = await bootstrap()
     cur = current_gameweek(boot)
     nxt = next_gameweek(boot)
+    manual = state.load_state()
     return {
         "entry_id_configured": settings.entry_id,
         "league_id_configured": settings.league_id,
@@ -121,6 +144,8 @@ async def status() -> dict:
         "total_players": len(elements(boot)),
         "current_gameweek": _gw(cur),
         "next_gameweek": _gw(nxt),
+        "manual_state": manual.as_dict(),
+        "state_file": str(state.state_path()),
     }
 
 
@@ -135,6 +160,31 @@ def _gw(event: dict | None) -> dict | None:
         "average_entry_score": event.get("average_entry_score"),
         "highest_score": event.get("highest_score"),
     }
+
+
+@mcp.tool()
+async def set_state(
+    free_transfers: int | None = None,
+    bank: float | None = None,
+    note: str | None = None,
+) -> dict:
+    """Record your real free-transfer count and/or bank so tools stop estimating.
+
+    The FPL API does not expose banked free transfers, so the tools estimate them
+    from your transfer history. Whenever you know the truth (e.g. after looking at
+    the game), set it here and it persists across sessions. Fields left out keep
+    their previous value; the bank recorded here is only used if the live bank is
+    unavailable.
+    """
+    saved = state.save_state(free_transfers=free_transfers, bank=bank, note=note)
+    return {"saved": saved.as_dict(), "state_file": str(state.state_path())}
+
+
+@mcp.tool()
+async def clear_state() -> dict:
+    """Forget the manual free transfers / bank and fall back to live data + estimates."""
+    state.save_state(clear=True)
+    return {"cleared": True, "state_file": str(state.state_path())}
 
 
 # --------------------------------------------------------------------------- #
@@ -237,15 +287,23 @@ async def get_entry(entry_id: int | None = None) -> dict:
     current = history.get("current", [])
     last = current[-1] if current else {}
     manager = (f"{info.get('player_first_name', '')} {info.get('player_last_name', '')}").strip()
+    bank, bank_source = _resolve_bank(
+        round((last.get("bank") or info.get("last_deadline_bank") or 0) / 10.0, 1)
+    )
+    free_transfers, ft_source, ft_estimate = _resolve_free_transfers(history)
+
     return {
         "entry_id": eid,
         "team_name": info.get("name"),
         "manager": manager,
         "overall_points": info.get("summary_overall_points"),
         "overall_rank": info.get("summary_overall_rank"),
-        "bank": round((last.get("bank") or info.get("last_deadline_bank") or 0) / 10.0, 1),
+        "bank": bank,
+        "bank_source": bank_source,
         "squad_value": round((last.get("value") or info.get("last_deadline_value") or 0) / 10.0, 1),
-        "free_transfers_estimate": analyze.estimate_free_transfers(history),
+        "free_transfers": free_transfers,
+        "free_transfers_source": ft_source,
+        "free_transfers_estimate": ft_estimate,
         "chips_used": [c.get("name") for c in history.get("chips", [])],
     }
 
@@ -255,11 +313,14 @@ async def get_squad(entry_id: int | None = None, gameweek: int | None = None) ->
     """Your current 15, with each player's live stats and captain/vice flags."""
     eid = _resolve_entry(entry_id)
     data = await analyze.fetch_squad(eid, gameweek)
+    hist = data["entry_history"]
+    bank, bank_source = _resolve_bank(round((hist.get("bank") or 0) / 10.0, 1))
     return {
         "entry_id": eid,
         "gameweek": data["gameweek"],
-        "bank": round((data["entry_history"].get("bank") or 0) / 10.0, 1),
-        "squad_value": round((data["entry_history"].get("value") or 0) / 10.0, 1),
+        "bank": bank,
+        "bank_source": bank_source,
+        "squad_value": round((hist.get("value") or 0) / 10.0, 1),
         "squad": data["squad"],
     }
 
@@ -297,9 +358,12 @@ async def suggest_transfers(
     eid = _resolve_entry(entry_id)
     context = await analyze.load_context(horizon)
     squad_data = await analyze.fetch_squad(eid)
-    resolved_bank = bank
-    if resolved_bank is None:
-        resolved_bank = round((squad_data["entry_history"].get("bank") or 0) / 10.0, 1)
+    if bank is not None:
+        resolved_bank, bank_source = bank, "override"
+    else:
+        resolved_bank, bank_source = _resolve_bank(
+            round((squad_data["entry_history"].get("bank") or 0) / 10.0, 1)
+        )
     result = analyze.suggest_transfers(
         squad_data["squad"],
         context["views"],
@@ -308,7 +372,12 @@ async def suggest_transfers(
         limit=limit,
         min_minutes=min_minutes,
     )
+    free_transfers, ft_source, ft_estimate = _resolve_free_transfers(await entry_history(eid))
     result["gameweek"] = context["next_gameweek"] or context["current_gameweek"]
+    result["bank_source"] = bank_source
+    result["free_transfers"] = free_transfers
+    result["free_transfers_source"] = ft_source
+    result["free_transfers_estimate"] = ft_estimate
     return result
 
 

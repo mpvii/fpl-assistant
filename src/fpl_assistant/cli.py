@@ -7,6 +7,7 @@ Handy for eyeballing output or wiring into a cron/notify job without an agent:
     fpl squad                 # uses FPL_ENTRY_ID
     fpl transfers
     fpl understat --sort xgi90
+    fpl set-state --free-transfers 3 --bank 2.7
 """
 
 from __future__ import annotations
@@ -16,7 +17,7 @@ import asyncio
 import json
 from typing import Any
 
-from . import analyze, mcp_server, scout
+from . import analyze, mcp_server, scout, state
 from .config import load_settings
 from .fpl import (
     average_difficulty,
@@ -42,6 +43,14 @@ async def _run(args: argparse.Namespace) -> None:
 
     if args.command == "status":
         _print(await mcp_server.status())
+    elif args.command == "state":
+        _print({"state": state.load_state().as_dict(), "state_file": str(state.state_path())})
+    elif args.command == "set-state":
+        saved = state.save_state(free_transfers=args.free_transfers, bank=args.bank, note=args.note)
+        _print({"saved": saved.as_dict(), "state_file": str(state.state_path())})
+    elif args.command == "clear-state":
+        state.save_state(clear=True)
+        _print({"cleared": True, "state_file": str(state.state_path())})
     elif args.command == "players":
         from .fpl import filter_players, sort_players
 
@@ -107,6 +116,15 @@ def _build_parser() -> argparse.ArgumentParser:
     sub = parser.add_subparsers(dest="command", required=True)
 
     sub.add_parser("status", help="Config and current/next gameweek")
+
+    sub.add_parser("state", help="Show your recorded free transfers / bank")
+
+    p_setstate = sub.add_parser("set-state", help="Record your real free transfers / bank")
+    p_setstate.add_argument("--free-transfers", type=int, default=None, dest="free_transfers")
+    p_setstate.add_argument("--bank", type=float, default=None)
+    p_setstate.add_argument("--note", default=None)
+
+    sub.add_parser("clear-state", help="Forget manual state, fall back to estimates")
 
     p_players = sub.add_parser("players", help="List players")
     p_players.add_argument("--position", choices=["GKP", "DEF", "MID", "FWD"])

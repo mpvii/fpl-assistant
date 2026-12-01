@@ -13,8 +13,9 @@ the part that reasons, explains and asks you the right questions.
 
 ## What it does
 
-- **Your squad, live** - pulls your actual 15, plus bank, squad value and an
-  estimate of banked free transfers.
+- **Your squad, live** - pulls your actual 15, plus bank, squad value and your
+  banked free transfers. The API does not expose free transfers, so you record
+  the real number once and every tool uses it (falling back to an estimate).
 - **Best XI** - picks the highest-scoring valid formation, with bench order,
   captain and vice.
 - **Transfer ideas** - one-for-one swaps within your bank, ranked by projected
@@ -80,6 +81,22 @@ export FPL_ENTRY_ID=1234567
 
 The tools that need your team will otherwise ask you to set it.
 
+### Tell it your free transfers (optional)
+
+The FPL API does not expose how many free transfers you have banked, so the tools
+estimate it. Whenever you know the real number, record it once and it sticks -
+across sessions and in every tool:
+
+```sh
+uv run fpl set-state --free-transfers 3 --bank 2.7
+uv run fpl state          # see what is recorded
+uv run fpl clear-state    # go back to the estimate
+```
+
+Inside OpenCode you can just say *"I have 3 free transfers and £2.7m in the
+bank"* and the agent calls the `set_state` tool for you. The bank you give is
+only a fallback - the live bank from the API always wins when it is available.
+
 ## Using it in OpenCode
 
 Open OpenCode **inside this repo** and select the `fpl` agent (Tab to switch
@@ -121,6 +138,8 @@ uv run fpl squad
 uv run fpl analyze
 uv run fpl lineup
 uv run fpl transfers --limit 5
+uv run fpl set-state --free-transfers 3 --bank 2.7
+uv run fpl state
 uv run fpl players --position MID --sort xgi90 --limit 10
 uv run fpl fixtures Arsenal --horizon 6
 uv run fpl table
@@ -140,6 +159,8 @@ uv run fpl understat --sort xgi90
 | `football_data_table` | Independent team table: points, xG, shots, form |
 | `team_form` | One team's season form from football-data.co.uk |
 | `get_entry` | Your manager summary, rank, bank, value, chips |
+| `set_state` | Record your real free transfers / bank so tools stop estimating |
+| `clear_state` | Forget manual state and fall back to estimates |
 | `get_squad` | Your current 15 with stats and captain/vice |
 | `analyze_my_squad` | Headline view: best XI, flags, fixtures, notes |
 | `optimize_lineup` | Best XI, bench order, captain and vice |
@@ -167,8 +188,9 @@ black box tells you what to do.
 
 ## Limitations
 
-- **Free transfers are an estimate.** The FPL API doesn't expose banked FTs, so
-  the tool reconstructs them from your history. Treat it as a guide.
+- **Free transfers default to an estimate.** The FPL API doesn't expose banked
+  FTs, so the tool reconstructs them from your history - unless you record the
+  real number with `set_state`.
 - **Sell prices are approximated** at current price (purchase prices aren't in
   the public API).
 - **Understat is a best-effort scrape.** Some networks block it; when that
@@ -195,6 +217,7 @@ src/fpl_assistant/
   footballdata.py football-data.co.uk source (xG, shots, form)
   understat.py    Understat xG/xA/xGI source (best-effort)
   scout.py        scout fields + readable page text
+  state.py        your recorded free transfers / bank (persists)
   analyze.py      lineup, squad and transfer logic
   mcp_server.py   the MCP tools
   cli.py          the human CLI
