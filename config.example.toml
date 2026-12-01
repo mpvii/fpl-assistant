@@ -10,10 +10,16 @@ entry_id = 0
 # Optional: a mini-league id you want quick standings for.
 league_id = 0
 
+# Optional: your FPL account email. `fpl login --save-password` uses it to fill
+# the sign-in form. The password itself is NOT here - it lives in the macOS
+# Keychain. Not secret, but personal, so keep it out of the repo like entry_id.
+# email = "you@example.com"
+
 # Optional seed for your FPL OIDC refresh token. You do NOT normally set this by
-# hand: run `fpl login` once and it stores a rotating token in tokens.json. This
-# value is only a fallback for the first run, or for headless setups. It is a
-# credential: this file is git-ignored and it is only ever sent to FPL.
+# hand: run `fpl login` once and it stores a rotating token (in the macOS
+# Keychain, or tokens.json when the Keychain is unavailable). This value is only
+# a fallback for the first run, or for headless setups. It is a credential: this
+# file is git-ignored and it is only ever sent to FPL.
 # refresh_token = ""
 
 # Seconds a cached API response stays fresh. 1800 = 30 minutes.

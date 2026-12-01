@@ -7,7 +7,7 @@ actually uses.
 
 from __future__ import annotations
 
-from fpl_assistant import analyze, auth, http, mcp_server
+from fpl_assistant import analyze, auth, http, keychain, login, mcp_server
 from fpl_assistant.config import load_settings
 from fpl_assistant.fpl import my_team_view
 
@@ -424,3 +424,86 @@ def test_resolve_free_transfers_prefers_live(monkeypatch, tmp_path):
     monkeypatch.setenv("FPL_ASSISTANT_HOME", str(tmp_path))
     ft, source, _estimate = mcp_server._resolve_free_transfers({"current": []}, live_ft=4)
     assert (ft, source) == (4, "live")
+
+
+# --------------------------------------------------------------------------- #
+# macOS Keychain: secrets via the `security` tool, never in argv
+# --------------------------------------------------------------------------- #
+class _Proc:
+    def __init__(self, returncode: int = 0, stdout: str = ""):
+        self.returncode = returncode
+        self.stdout = stdout
+        self.stderr = ""
+
+
+def test_keychain_set_feeds_secret_via_stdin_only(monkeypatch):
+    calls: dict = {}
+
+    def fake_run(args, input=None, capture_output=None, text=None, timeout=None):
+        calls["args"] = list(args)
+        calls["input"] = input
+        return _Proc(0)
+
+    monkeypatch.setattr(keychain, "available", lambda: True)
+    monkeypatch.setattr(keychain.subprocess, "run", fake_run)
+
+    assert keychain.set("password", "s3cret") is True
+    assert calls["input"] == "s3cret\ns3cret\n"  # value + retype, over stdin
+    assert "s3cret" not in " ".join(calls["args"])  # and never on the command line
+    assert calls["args"][:2] == ["security", "add-generic-password"]
+
+
+def test_keychain_get_reads_stdout(monkeypatch):
+    monkeypatch.setattr(keychain, "available", lambda: True)
+    monkeypatch.setattr(keychain.subprocess, "run", lambda *a, **k: _Proc(0, "topsecret\n"))
+    assert keychain.get("password") == "topsecret"
+
+
+def test_keychain_get_missing_returns_none(monkeypatch):
+    monkeypatch.setattr(keychain, "available", lambda: True)
+    monkeypatch.setattr(keychain.subprocess, "run", lambda *a, **k: _Proc(44, ""))
+    assert keychain.get("password") is None
+
+
+def test_keychain_disabled_is_unavailable(monkeypatch):
+    monkeypatch.setenv("FPL_DISABLE_KEYCHAIN", "1")
+    assert keychain.available() is False
+    assert keychain.get("password") is None
+
+
+def test_save_tokens_prefers_keychain_over_file(monkeypatch, tmp_path):
+    monkeypatch.setenv("FPL_ASSISTANT_HOME", str(tmp_path))
+    store: dict = {}
+    monkeypatch.setattr(auth.keychain, "available", lambda: True)
+    monkeypatch.setattr(
+        auth.keychain,
+        "set",
+        lambda account, secret, service=auth.keychain.SERVICE: (
+            store.__setitem__(account, secret) is None
+        ),
+    )
+    monkeypatch.setattr(
+        auth.keychain,
+        "get",
+        lambda account, service=auth.keychain.SERVICE: store.get(account),
+    )
+
+    auth.save_tokens(auth.Tokens(access_token="a", refresh_token="rotated", expires_at=9e9))
+
+    assert not auth.tokens_path().exists()  # no plaintext file left behind
+    assert auth.load_tokens().refresh_token == "rotated"
+    assert auth._storage() == "keychain"
+
+
+def test_resolve_password_prefers_keychain(monkeypatch):
+    monkeypatch.setattr(
+        login.keychain,
+        "get",
+        lambda account, service=login.keychain.SERVICE: "hunter2",
+    )
+    assert login.resolve_password(email="me@example.com") == "hunter2"
+
+
+def test_resolve_password_without_prompt_returns_none(monkeypatch):
+    monkeypatch.setattr(login.keychain, "get", lambda account, service=login.keychain.SERVICE: None)
+    assert login.resolve_password(prompt=False) is None

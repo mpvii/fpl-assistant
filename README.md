@@ -115,10 +115,24 @@ uv run fpl login                         # opens a browser; log in as usual
 
 A browser window opens; log in to Fantasy Premier League normally (SSO, 2FA and
 Cloudflare all work because it is a real browser). Once you are in, the window
-closes and the tool stores a **refresh token** in
-`~/.config/fpl-assistant/tokens.json` (mode 600). From then on it exchanges and
-rotates that token automatically - you never copy a cookie or re-enter a
-password.
+closes and the tool stores a **refresh token** in the macOS **Keychain** (service
+`fpl-assistant`; it falls back to `~/.config/fpl-assistant/tokens.json`, mode 600,
+if the Keychain is unavailable). From then on it exchanges and rotates that token
+automatically - you never copy a cookie.
+
+You can also let `fpl login` fill the sign-in form for you. Store your password
+in the Keychain once - it is read at runtime and never written to a file or
+passed on a command line:
+
+```sh
+uv run fpl login --save-password --email you@example.com
+```
+
+That prompts once (hidden), saves the password to the Keychain, then signs you in
+automatically on every later `fpl login`. `fpl logout --forget-password` removes
+it again. Note the sign-in page carries an invisible reCAPTCHA, so the automated
+step is best-effort: if it is challenged, the window stays open and you can
+finish by hand.
 
 This works because FPL replaced the old `sessionid` cookie with **PingOne OIDC**:
 the API now wants an `X-API-Authorization: Bearer <access_token>` header, and the
@@ -177,6 +191,7 @@ The same tools are available as a CLI, handy for a quick look:
 uv run fpl status
 uv run fpl squad
 uv run fpl login                # sign in via a browser (stores a refresh token)
+uv run fpl login --save-password  # ...and remember the password in the Keychain
 uv run fpl auth-status          # are you signed in?
 uv run fpl my-team              # live, authenticated squad (needs `fpl login`)
 uv run fpl analyze
@@ -296,6 +311,7 @@ uv run fpl-assistant-mcp --transport streamable-http --port 8765
 src/fpl_assistant/
   config.py       entry id, optional token seed, cache location, season
   auth.py         PingOne OIDC: refresh-token exchange, rotation, Bearer header
+  keychain.py     macOS Keychain access for the password + refresh token
   login.py        browser-driven sign-in (Playwright) for `fpl login`
   http.py         cached, polite HTTP
   fpl.py          official FPL API client + derived helpers

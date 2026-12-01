@@ -20,7 +20,8 @@ import json
 import sys
 from typing import Any, NoReturn
 
-from . import auth, login, mcp_server, scout, state
+from . import auth, keychain, login, mcp_server, scout, state
+from .config import load_settings
 from .fpl import bootstrap, elements, me, player_view, teams_by_id
 
 
@@ -51,8 +52,21 @@ async def _run(args: argparse.Namespace) -> None:
     if args.command == "status":
         _print(await mcp_server.status())
     elif args.command == "login":
+        settings = load_settings()
+        email = args.email or settings.email
+        # Prompt on the main thread so the hidden prompt has a controlling TTY.
+        password = login.resolve_password(email=email, prompt=True) if args.save_password else None
         try:
-            summary = login.run_login(timeout=args.timeout, headless=args.headless)
+            # Playwright's sync API must not run inside the event loop.
+            summary = await asyncio.to_thread(
+                login.run_login,
+                timeout=args.timeout,
+                headless=args.headless,
+                email=email,
+                password=password,
+                prompt=False,
+                save_password=args.save_password,
+            )
         except (login.PlaywrightMissing, TimeoutError, RuntimeError) as exc:
             _fail(str(exc))
         detected = await _detect_entry()
@@ -60,8 +74,17 @@ async def _run(args: argparse.Namespace) -> None:
             summary["entry_id"] = detected
         _print(summary)
     elif args.command == "logout":
+        cleared_password = (
+            keychain.delete(login.PASSWORD_ACCOUNT) if args.forget_password else False
+        )
         auth.clear_tokens()
-        _print({"signed_out": True, "tokens_file": str(auth.tokens_path())})
+        _print(
+            {
+                "signed_out": True,
+                "password_forgotten": cleared_password,
+                "tokens_file": str(auth.tokens_path()),
+            }
+        )
     elif args.command == "auth-status":
         _print(auth.status())
     elif args.command == "me":
@@ -139,8 +162,21 @@ def _build_parser() -> argparse.ArgumentParser:
     p_login.add_argument(
         "--headless", action="store_true", help="No visible window (rarely useful)"
     )
+    p_login.add_argument("--email", default=None, help="Your FPL account email (else from config)")
+    p_login.add_argument(
+        "--save-password",
+        action="store_true",
+        dest="save_password",
+        help="Prompt for your password (hidden) and save it to the macOS Keychain",
+    )
 
-    sub.add_parser("logout", help="Forget the stored FPL token")
+    p_logout = sub.add_parser("logout", help="Forget the stored FPL token")
+    p_logout.add_argument(
+        "--forget-password",
+        action="store_true",
+        dest="forget_password",
+        help="Also delete the saved FPL password from the Keychain",
+    )
     sub.add_parser("auth-status", help="Show whether you are signed in to FPL")
     sub.add_parser("me", help="Your FPL account (needs login)")
 

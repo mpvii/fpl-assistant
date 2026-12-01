@@ -9,6 +9,7 @@ FPL data and analysis as MCP tools, wrapped in an OpenCode agent and two skills.
 src/fpl_assistant/     the Python package
   config.py            entry id, optional token seed, cache location, season
   auth.py              PingOne OIDC: refresh-token exchange, rotation, Bearer
+  keychain.py          macOS Keychain access for the password + refresh token
   login.py             browser-driven sign-in (Playwright) for `fpl login`
   http.py              cached, polite HTTP (httpx)
   fpl.py               official FPL API + derived helpers
@@ -69,16 +70,21 @@ uv run fpl-assistant-mcp --transport streamable-http --port 8765  # MCP server o
 - Personal identifiers (entry id, league id) are never committed: they live in
   `~/.config/fpl-assistant/config.toml` or the environment.
 - The **authenticated read** is sign-in based: `fpl login` (Playwright) captures
-  the PingOne OIDC **refresh token** into `~/.config/fpl-assistant/tokens.json`;
-  `auth.py` exchanges it for a short-lived access token at
-  `account.premierleague.com/as/token`, rotates it on every exchange, and the
-  token is sent as the `X-API-Authorization: Bearer <access_token>` header (the
-  old `sessionid` cookie no longer authenticates the API). `fpl.my_team` (GET
-  `my-team/{id}/`) is the only endpoint that shows your uncommitted squad before
-  a deadline, and the only source of truth for banked free transfers and chips.
-  `http._get_authed` skips the disk cache and raises `AuthError` when the token
-  is missing or rejected. `analyze.fetch_squad` prefers the live read
-  (`source: "my-team"`) and falls back to the public picks otherwise. **Nothing
-  here writes to the FPL API.**
-- The refresh token is a credential: it lives only in `tokens.json` (mode 600)
-  or the `FPL_REFRESH_TOKEN` env seed, never in the repo or the cache.
+  the PingOne OIDC **refresh token** into the macOS **Keychain** (service
+  `fpl-assistant`, item `tokens`) where available, else
+  `~/.config/fpl-assistant/tokens.json` (mode 600); `auth.py` exchanges it for a
+  short-lived access token at `account.premierleague.com/as/token`, rotates it on
+  every exchange, and the token is sent as the `X-API-Authorization: Bearer
+  <access_token>` header (the old `sessionid` cookie no longer authenticates the
+  API). `fpl.my_team` (GET `my-team/{id}/`) is the only endpoint that shows your
+  uncommitted squad before a deadline, and the only source of truth for banked
+  free transfers and chips. `http._get_authed` skips the disk cache and raises
+  `AuthError` when the token is missing or rejected. `analyze.fetch_squad`
+  prefers the live read (`source: "my-team"`) and falls back to the public picks
+  otherwise. **Nothing here writes to the FPL API.**
+- Secrets live in the **macOS Keychain**, never in a config file or the repo:
+  `keychain.py` wraps the `security` tool (secrets go in over stdin, never in
+  `argv`). `fpl login --save-password` prompts once (hidden) and stores the FPL
+  password there, so later logins auto-fill the form; the refresh token is stored
+  there too. `FPL_REFRESH_TOKEN` remains an env seed, and
+  `FPL_DISABLE_KEYCHAIN=1` forces the file fallback (tests set it).

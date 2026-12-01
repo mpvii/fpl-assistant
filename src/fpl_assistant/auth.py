@@ -30,12 +30,16 @@ from pathlib import Path
 
 import httpx
 
+from . import keychain
 from .config import home_dir, load_settings
 
 # The public FPL web client. Overridable if FPL reshuffles its OIDC setup.
 AUTHORITY = os.environ.get("FPL_OIDC_AUTHORITY", "https://account.premierleague.com/as")
 CLIENT_ID = os.environ.get("FPL_OIDC_CLIENT_ID", "bfcbaf69-aade-4c1b-8f00-c1cb8a193030")
 TOKEN_URL = os.environ.get("FPL_TOKEN_URL", f"{AUTHORITY}/token")
+
+# Keychain item holding the tokens JSON (preferred over the disk file).
+TOKEN_ACCOUNT = "tokens"
 
 # The header the FPL API reads. It is not the standard Authorization header.
 AUTH_HEADER = "X-API-Authorization"
@@ -71,12 +75,18 @@ def tokens_path() -> Path:
 
 
 def load_tokens() -> Tokens | None:
-    path = tokens_path()
-    if not path.exists():
-        return None
+    raw = keychain.get(TOKEN_ACCOUNT)
+    if raw is None:
+        path = tokens_path()
+        if not path.exists():
+            return None
+        try:
+            raw = path.read_text("utf-8")
+        except OSError:
+            return None
     try:
-        data = json.loads(path.read_text("utf-8"))
-    except (OSError, json.JSONDecodeError):
+        data = json.loads(raw)
+    except json.JSONDecodeError:
         return None
     return Tokens(
         access_token=data.get("access_token") or "",
@@ -87,9 +97,17 @@ def load_tokens() -> Tokens | None:
 
 
 def save_tokens(tokens: Tokens) -> None:
+    """Persist the tokens, preferring the Keychain over a plaintext file."""
+    payload = json.dumps(tokens.as_dict())
+    if keychain.set(TOKEN_ACCOUNT, payload) and keychain.get(TOKEN_ACCOUNT) == payload:
+        try:
+            tokens_path().unlink()  # never leave a plaintext copy behind
+        except (FileNotFoundError, OSError):
+            pass
+        return
     path = tokens_path()
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(tokens.as_dict()), "utf-8")
+    path.write_text(payload, "utf-8")
     try:
         path.chmod(0o600)  # a credential: owner-only
     except OSError:
@@ -97,6 +115,7 @@ def save_tokens(tokens: Tokens) -> None:
 
 
 def clear_tokens() -> None:
+    keychain.delete(TOKEN_ACCOUNT)
     try:
         tokens_path().unlink()
     except FileNotFoundError:
@@ -179,12 +198,23 @@ async def access_token(*, force: bool = False) -> str:
     return (await refresh_access_token(refresh_token)).access_token
 
 
+def _storage() -> str:
+    """Where the tokens live: the Keychain, the legacy plaintext file, or nowhere."""
+    if keychain.get(TOKEN_ACCOUNT):
+        return "keychain"
+    if tokens_path().exists():
+        return "file"
+    return "none"
+
+
 def status() -> dict:
     """A human-readable view of the stored credential (never prints the secrets)."""
     tokens = load_tokens()
     refresh = stored_refresh_token()
     info: dict = {
         "configured": configured(),
+        "keychain_available": keychain.available(),
+        "storage": _storage(),
         "tokens_file": str(tokens_path()),
         "has_refresh_token": bool(refresh),
         "has_access_token": bool(tokens and tokens.access_token),
