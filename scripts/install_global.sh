@@ -5,13 +5,16 @@
 #   bash scripts/install_global.sh
 #
 # It:
-#   1. backs up ~/.config/opencode/opencode.json
-#   2. adds the `fpl` MCP server (pointing at this repo)
-#   3. adds this repo's .opencode/skills to the global `skills` array
-#   4. copies the `fpl` agent into ~/.config/opencode/agents/
+#   1. syncs the venv and starts the shared MCP HTTP service (launchd)
+#   2. backs up ~/.config/opencode/opencode.json
+#   3. points the `fpl` server at the HTTP service as a `remote` server
+#   4. adds this repo's .opencode/skills to the global `skills` array
+#   5. copies the `fpl` agent into ~/.config/opencode/agents/
 #
-# Re-run it after pulling changes. It is idempotent. It never sets a global
-# default agent - `fpl` stays opt-in per session.
+# The server runs ONCE as a launchd service and OpenCode connects over HTTP, so
+# OpenCode does not spawn (and leak) a stdio process per session. Re-run this
+# after pulling changes; it is idempotent. It never sets a global default agent
+# - `fpl` stays opt-in per session.
 set -euo pipefail
 
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -19,22 +22,26 @@ CONFIG_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/opencode"
 CONFIG="$CONFIG_DIR/opencode.json"
 AGENTS_DIR="$CONFIG_DIR/agents"
 SKILLS_DIR="$REPO_DIR/.opencode/skills"
+PORT="${FPL_MCP_PORT:-8765}"
 
 if ! command -v uv >/dev/null 2>&1; then
   echo "error: 'uv' is not on PATH. Install it first: https://docs.astral.sh/uv/" >&2
   exit 1
 fi
-UV_BIN="$(command -v uv)"
+
+# 1: make the venv current, then (re)start the shared HTTP service
+(cd "$REPO_DIR" && uv sync --quiet)
+bash "$REPO_DIR/scripts/install_http_service.sh"
 
 mkdir -p "$AGENTS_DIR"
 
-# 1 + 2 + 3: merge config with python (preserves every unrelated setting)
-REPO_DIR="$REPO_DIR" UV_BIN="$UV_BIN" CONFIG="$CONFIG" SKILLS_DIR="$SKILLS_DIR" python3 - <<'PY'
+# 2 + 3 + 4: merge config with python (preserves every unrelated setting)
+REPO_DIR="$REPO_DIR" PORT="$PORT" CONFIG="$CONFIG" SKILLS_DIR="$SKILLS_DIR" python3 - <<'PY'
 import json, os, shutil
 
 config = os.environ["CONFIG"]
 repo = os.environ["REPO_DIR"]
-uv = os.environ["UV_BIN"]
+port = os.environ["PORT"]
 skills_dir = os.environ["SKILLS_DIR"]
 
 if os.path.exists(config):
@@ -47,11 +54,10 @@ else:
 
 servers = data.setdefault("mcp", {}).setdefault("servers", {})
 servers["fpl"] = {
-    "type": "local",
-    "command": [uv, "run", "--quiet", "fpl-assistant-mcp"],
-    "cwd": repo,
+    "type": "remote",
+    "url": f"http://127.0.0.1:{port}/mcp",
+    "oauth": False,
     "codemode": False,
-    "environment": {"PATH": "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"},
 }
 
 skills = data.setdefault("skills", [])
@@ -64,12 +70,12 @@ with open(config, "w") as fh:
 print("config updated:", config)
 PY
 
-# 4: the agent file (there is no global "agent sources" array, so copy it)
+# 5: the agent file (there is no global "agent sources" array, so copy it)
 cp "$REPO_DIR/.opencode/agents/fpl.md" "$AGENTS_DIR/fpl.md"
 
 echo
 echo "Installed FPL assistant globally:"
-echo "  MCP server   fpl    -> $REPO_DIR"
+echo "  MCP server   fpl    -> http://127.0.0.1:$PORT/mcp  (launchd: com.fplassistant.mcp)"
 echo "  Agent        fpl    -> $AGENTS_DIR/fpl.md"
 echo "  Skills       fpl-team, fpl-scout -> $SKILLS_DIR"
 echo

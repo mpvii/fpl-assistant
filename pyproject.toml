@@ -14,6 +14,7 @@ keywords = ["fpl", "fantasy-premier-league", "mcp", "opencode"]
 dependencies = [
   "httpx>=0.27",
   "mcp>=2.0",
+  "uvicorn>=0.30",
 ]
 
 [project.scripts]

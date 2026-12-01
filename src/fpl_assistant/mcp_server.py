@@ -1,6 +1,9 @@
 """The MCP surface: the tools an agent (or the CLI) calls.
 
-Run it over stdio with ``fpl-assistant-mcp`` or ``python -m fpl_assistant.mcp_server``.
+Run it over stdio with ``fpl-assistant-mcp`` (the default) or over HTTP with
+``fpl-assistant-mcp --transport streamable-http --port 8765``. HTTP mode is how
+OpenCode connects by default: one shared process serves every session, instead
+of OpenCode spawning a fresh stdio process per session.
 
 Tool names here become ``fpl_<name>`` when OpenCode connects (server name
 ``fpl``), and in the default Code Mode they appear as ``tools.fpl.<name>``.
@@ -9,7 +12,9 @@ Every tool returns plain JSON-serialisable data.
 
 from __future__ import annotations
 
+import argparse
 import difflib
+import os
 
 from mcp.server import MCPServer
 
@@ -572,7 +577,31 @@ async def understat_teams(limit: int = 20) -> dict:
 
 
 def main() -> None:
-    mcp.run(transport="stdio")
+    """Run the server: stdio by default, or HTTP for one shared process."""
+    parser = argparse.ArgumentParser(
+        prog="fpl-assistant-mcp",
+        description="FPL assistant MCP server (stdio by default).",
+    )
+    parser.add_argument(
+        "--transport",
+        default=os.environ.get("FPL_MCP_TRANSPORT", "stdio"),
+        choices=["stdio", "streamable-http", "sse"],
+        help="Transport to serve on (default: stdio).",
+    )
+    parser.add_argument("--host", default=os.environ.get("FPL_MCP_HOST", "127.0.0.1"))
+    parser.add_argument("--port", type=int, default=int(os.environ.get("FPL_MCP_PORT", "8765")))
+    args = parser.parse_args()
+
+    if args.transport == "stdio":
+        mcp.run(transport="stdio")
+    else:
+        # stateless: no per-session bookkeeping on a long-lived shared server
+        mcp.run(
+            transport=args.transport,
+            host=args.host,
+            port=args.port,
+            stateless_http=True,
+        )
 
 
 if __name__ == "__main__":

@@ -22,9 +22,11 @@ src/fpl_assistant/     the Python package
   agents/fpl.md        the OpenCode agent (primary, no edit/shell)
   skills/fpl-team/     squad, lineup, transfers
   skills/fpl-scout/    news, scout reports, second opinions
-opencode.json          starts the MCP server, sets the default agent
+opencode.json          connects to the shared MCP HTTP service; default agent
 tests/                 pure-logic tests, no network
 scripts/find_entry.py  find your entry id from a mini-league
+scripts/install_http_service.sh  the shared HTTP MCP service (launchd)
+scripts/install_global.sh        global OpenCode install (service + config + agent)
 ```
 
 ## Conventions
@@ -48,12 +50,18 @@ uv run pytest           # tests (offline)
 uv run ruff check .     # lint
 uv run ruff format .    # format
 uv run fpl status       # hit the live API
-uv run fpl-assistant-mcp # run the MCP server on stdio
+uv run fpl-assistant-mcp                                          # MCP server on stdio (default)
+uv run fpl-assistant-mcp --transport streamable-http --port 8765  # MCP server over HTTP
 ```
 
 ## Notes
 
-- The `opencode.json` MCP entry uses an absolute `uv` path for reliability under
-  OpenCode's process environment. Adjust if `uv` is not at `/opt/homebrew/bin/uv`.
+- OpenCode connects to the MCP server as a **`remote`** server over
+  `http://127.0.0.1:8765/mcp`. The server runs once as the launchd agent
+  `com.fplassistant.mcp` (`scripts/install_http_service.sh`). Do **not** switch
+  it back to a `local` stdio server: OpenCode spawns one per session and never
+  reaps them, so the process count grows without bound. Keep `codemode: false`
+  so the tools stay direct `fpl_*` tools, which is what the agent and skills
+  call.
 - Personal identifiers (entry id, league id) are never committed: they live in
   `~/.config/fpl-assistant/config.toml` or the environment.

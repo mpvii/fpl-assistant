@@ -4,13 +4,10 @@
   "mcp": {
     "servers": {
       "fpl": {
-        "type": "local",
-        "command": ["/opt/homebrew/bin/uv", "run", "--quiet", "fpl-assistant-mcp"],
-        "cwd": ".",
-        "codemode": false,
-        "environment": {
-          "PATH": "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
-        }
+        "type": "remote",
+        "url": "http://127.0.0.1:8765/mcp",
+        "oauth": false,
+        "codemode": false
       }
     }
   }

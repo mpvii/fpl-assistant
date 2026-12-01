@@ -102,9 +102,16 @@ only a fallback - the live bank from the API always wins when it is available.
 ## Using it in OpenCode
 
 Open OpenCode **inside this repo** and select the `fpl` agent (Tab to switch
-agents, or set it as default). The project `opencode.json` starts the MCP server
-automatically, and the agent has two skills: `fpl-team` (squad/lineup/transfers)
-and `fpl-scout` (reports, news and the second statistical source).
+agents, or set it as default). The project `opencode.json` connects to the MCP
+server, and the agent has two skills: `fpl-team` (squad/lineup/transfers) and
+`fpl-scout` (reports, news and the second statistical source).
+
+The MCP server runs **once** as a small local HTTP service
+(`scripts/install_http_service.sh` installs it as a launchd agent on
+`http://127.0.0.1:8765/mcp`) and OpenCode connects as a `remote` server. That is
+deliberate: a `local` stdio server is spawned per session and OpenCode does not
+reap them, so one process per session used to pile up. One shared HTTP process
+serves every session instead.
 
 Things you can say:
 
@@ -117,18 +124,19 @@ Things you can say:
 The agent always states the gameweek and deadline, shows its reasoning, and
 recommends a primary option plus alternatives, not a single blind pick.
 
-> Want it in **every** session? Run the installer - it adds the MCP server, the
-> agent and the skills to your global OpenCode config (and backs that config up
-> first):
+> Want it in **every** session? Run the installer - it syncs the venv, starts
+> the shared HTTP service, and adds the MCP server, the agent and the skills to
+> your global OpenCode config (backing that config up first):
 >
 > ```sh
 > bash scripts/install_global.sh
 > ```
 >
-> It is idempotent; re-run it after pulling changes. It never sets a global
+> It is idempotent; re-run it after pulling changes (it restarts the service so
+> new code takes effect). Remove the service again with
+> `bash scripts/install_http_service.sh uninstall`. It never sets a global
 > default agent, so `fpl` stays opt-in per session (select it with Tab, or
-> `opencode run --agent fpl`). Project-local remains the default here so your
-> other sessions are untouched unless you run the installer.
+> `opencode run --agent fpl`).
 
 ## Using it from the shell
 
@@ -236,6 +244,10 @@ degrades to goals-per-game when the second source is unavailable.
 uv run pytest      # unit tests (pure logic, no network)
 uv run ruff check  # lint
 uv run ruff format # format
+
+# the MCP server: stdio by default, or HTTP for the shared service
+uv run fpl-assistant-mcp
+uv run fpl-assistant-mcp --transport streamable-http --port 8765
 ```
 
 ## Layout
@@ -257,6 +269,8 @@ src/fpl_assistant/
   agents/fpl.md   the OpenCode agent
   skills/         fpl-team and fpl-scout skills
 scripts/find_entry.py
+scripts/install_http_service.sh   the shared HTTP MCP service (launchd)
+scripts/install_global.sh         global OpenCode install (service + config + agent)
 tests/
 ```
 
