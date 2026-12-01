@@ -14,8 +14,10 @@ the part that reasons, explains and asks you the right questions.
 ## What it does
 
 - **Your squad, live** - pulls your actual 15, plus bank, squad value and your
-  banked free transfers. The API does not expose free transfers, so you record
-  the real number once and every tool uses it (falling back to an estimate).
+  banked free transfers. With an optional session cookie it reads the team you
+  have *saved for the next gameweek* (visible before the deadline), with your
+  real free transfers and chips; otherwise it uses your last completed gameweek
+  and records the free transfers you tell it.
 - **Best XI** - picks the highest-scoring valid formation, with bench order,
   captain and vice.
 - **Transfer ideas** - one-for-one swaps within your bank, ranked by projected
@@ -99,6 +101,30 @@ Inside OpenCode you can just say *"I have 3 free transfers and £2.7m in the
 bank"* and the agent calls the `set_state` tool for you. The bank you give is
 only a fallback - the live bank from the API always wins when it is available.
 
+### See your live team before the deadline (optional)
+
+The public API cannot show your squad until a gameweek has kicked off, and it
+never exposes banked free transfers. If you want the assistant to see the team
+you have actually saved on deadline day - with your real free transfers and
+chips - give it your FPL session cookie:
+
+1. Log in to fantasy.premierleague.com and open your browser's DevTools.
+2. Copy the value of the `sessionid` cookie (Application -> Cookies).
+3. Set it in your config or the environment:
+
+   ```sh
+   export FPL_SESSION_ID=<the cookie value>
+   # or put it in ~/.config/fpl-assistant/config.toml:
+   # session_id = "<the cookie value>"
+   ```
+
+When it is set, `get_my_team` (and the squad tools) read the live team and label
+the source `live`; when the cookie expires they fall back to the public data
+without failing. The cookie is a credential: it stays in your local config
+(never in this repo), is only ever sent to the FPL API, and is never written to
+the response cache. This is a **read-only** integration - nothing here changes
+your team.
+
 ## Using it in OpenCode
 
 Open OpenCode **inside this repo** and select the `fpl` agent (Tab to switch
@@ -145,6 +171,7 @@ The same tools are available as a CLI, handy for a quick look:
 ```sh
 uv run fpl status
 uv run fpl squad
+uv run fpl my-team              # live, authenticated squad (needs a session cookie)
 uv run fpl analyze
 uv run fpl lineup
 uv run fpl transfers --limit 5
@@ -174,6 +201,7 @@ uv run fpl understat --sort xgi90
 | `football_data_table` | Independent team table: points, xG, shots, form |
 | `team_form` | One team's season form from football-data.co.uk |
 | `get_entry` | Your manager summary, rank, bank, value, chips |
+| `get_my_team` | Your live, authenticated squad (pre-deadline), real bank/FTs/chips |
 | `set_state` | Record your real free transfers / bank so tools stop estimating |
 | `clear_state` | Forget manual state and fall back to estimates |
 | `get_squad` | Your current 15 with stats and captain/vice |
@@ -228,8 +256,8 @@ degrades to goals-per-game when the second source is unavailable.
 ## Limitations
 
 - **Free transfers default to an estimate.** The FPL API doesn't expose banked
-  FTs, so the tool reconstructs them from your history - unless you record the
-  real number with `set_state`.
+  FTs, so the tool reconstructs them from your history - unless you set a
+  session cookie (the true value) or record it with `set_state`.
 - **Sell prices are approximated** at current price (purchase prices aren't in
   the public API).
 - **Understat is a best-effort scrape.** Some networks block it; when that
@@ -254,7 +282,7 @@ uv run fpl-assistant-mcp --transport streamable-http --port 8765
 
 ```
 src/fpl_assistant/
-  config.py       entry id, cache location, season
+  config.py       entry id, session cookie, cache location, season
   http.py         cached, polite HTTP
   fpl.py          official FPL API client + derived helpers
   footballdata.py football-data.co.uk source (xG, shots, form)

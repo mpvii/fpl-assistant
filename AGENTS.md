@@ -7,7 +7,7 @@ FPL data and analysis as MCP tools, wrapped in an OpenCode agent and two skills.
 
 ```
 src/fpl_assistant/     the Python package
-  config.py            entry id, cache location, season
+  config.py            entry id, session cookie, cache location, season
   http.py              cached, polite HTTP (httpx)
   fpl.py               official FPL API + derived helpers
   footballdata.py      football-data.co.uk (xG, shots, form) - the 2nd source
@@ -65,3 +65,12 @@ uv run fpl-assistant-mcp --transport streamable-http --port 8765  # MCP server o
   call.
 - Personal identifiers (entry id, league id) are never committed: they live in
   `~/.config/fpl-assistant/config.toml` or the environment.
+- The **authenticated read** is opt-in via `session_id` (env `FPL_SESSION_ID` or
+  config). `fpl.my_team` (GET `my-team/{id}/`) is the only endpoint that shows
+  your uncommitted squad before a deadline, and the only source of truth for
+  banked free transfers and chips. It is carried as the `sessionid` cookie in
+  `http._get_authed`, which skips the disk cache; a rejected cookie raises
+  `AuthError`. `analyze.fetch_squad` prefers it (`source: "my-team"`) and falls
+  back to the public picks otherwise. **Nothing here writes to the FPL API.**
+- The session cookie is a credential: keep it in config/env, never in the repo
+  or the cache.

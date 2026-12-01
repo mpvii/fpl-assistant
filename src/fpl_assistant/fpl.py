@@ -22,7 +22,7 @@ from __future__ import annotations
 from collections.abc import Iterable
 from typing import Any
 
-from .http import FetchError, HttpClient
+from .http import AuthError, FetchError, HttpClient
 
 BASE = "https://fantasy.premierleague.com/api"
 
@@ -74,6 +74,22 @@ async def entry_picks(entry_id: int, gameweek: int, *, force: bool = False) -> d
 
 async def entry_history(entry_id: int, *, force: bool = False) -> dict:
     return await client().get_json(f"{BASE}/entry/{entry_id}/history/", ttl=TTL_ENTRY, force=force)
+
+
+async def my_team(entry_id: int, session_id: str, *, force: bool = False) -> dict:
+    """Your *live* team - the authenticated endpoint.
+
+    This is the only endpoint that shows your uncommitted squad before a
+    deadline (the public ``entry_picks`` only exists once a gameweek has
+    started), and the only one that reports your real free transfers, bank and
+    chips. It carries your ``sessionid`` cookie and is never cached. Treat the
+    cookie as a credential: it lives in config/env, never in the repo.
+    """
+    return await client().get_json(
+        f"{BASE}/my-team/{entry_id}/",
+        cookies={"sessionid": session_id},
+        force=force,
+    )
 
 
 async def league_standings(league_id: int, page: int = 1, *, force: bool = False) -> dict:
@@ -194,6 +210,63 @@ def _num(value: Any) -> float | None:
         return None
 
 
+def _tenths(value: Any) -> float | None:
+    """FPL stores money in tenths of a million (27 -> £2.7m)."""
+    if value in (None, ""):
+        return None
+    try:
+        return round(float(value) / 10.0, 1)
+    except (TypeError, ValueError):
+        return None
+
+
+def my_team_view(data: dict, boot: dict) -> dict:
+    """Reshape the authenticated ``my-team`` payload into our usual flat shapes.
+
+    Returns the squad as player views (with captain/vice/multiplier and, unlike
+    the public picks, purchase/selling prices) plus bank, value, free transfers,
+    transfers made and chips. ``*_tenths`` keep the raw units the public
+    ``entry_history`` uses, so downstream code can treat both the same.
+    """
+    teams = teams_by_id(boot)
+    by_id = elements_by_id(boot)
+    squad: list[dict] = []
+    for pick in data.get("picks", []):
+        element = by_id.get(pick.get("element"))
+        if not element:
+            continue
+        view = player_view(element, teams)
+        view["multiplier"] = pick.get("multiplier")
+        view["is_captain"] = pick.get("is_captain")
+        view["is_vice_captain"] = pick.get("is_vice_captain")
+        view["squad_position"] = pick.get("position")
+        view["purchase_price"] = _tenths(pick.get("purchase_price"))
+        view["selling_price"] = _tenths(pick.get("selling_price"))
+        squad.append(view)
+
+    transfers = data.get("transfers") or {}
+    chips = [
+        {
+            "name": chip.get("name"),
+            "status": chip.get("status_for_entry"),
+            "start_event": chip.get("start_event"),
+            "stop_event": chip.get("stop_event"),
+        }
+        for chip in data.get("chips", [])
+    ]
+    return {
+        "squad": squad,
+        "bank_tenths": transfers.get("bank"),
+        "value_tenths": transfers.get("value"),
+        "bank": _tenths(transfers.get("bank")),
+        "value": _tenths(transfers.get("value")),
+        "free_transfers": transfers.get("limit"),
+        "transfers_made": transfers.get("made"),
+        "event": transfers.get("event"),
+        "chips": chips,
+    }
+
+
 def team_fixture_difficulty(
     fixtures_list: Iterable[dict],
     teams: dict[int, dict],
@@ -292,6 +365,7 @@ def sort_players(views: list[dict], key: str = "total_points", desc: bool = True
 __all__ = [
     "BASE",
     "POSITION_NAMES",
+    "AuthError",
     "FetchError",
     "bootstrap",
     "fixtures",
@@ -299,6 +373,8 @@ __all__ = [
     "entry",
     "entry_picks",
     "entry_history",
+    "my_team",
+    "my_team_view",
     "league_standings",
     "teams_by_id",
     "elements",

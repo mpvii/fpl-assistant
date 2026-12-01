@@ -5,6 +5,7 @@ Handy for eyeballing output or wiring into a cron/notify job without an agent:
     fpl status
     fpl players --position MID --sort xgi90 --limit 10
     fpl squad                 # uses FPL_ENTRY_ID
+    fpl my-team               # live, authenticated squad (needs FPL_SESSION_ID)
     fpl transfers
     fpl understat --sort xgi90
     fpl set-state --free-transfers 3 --bank 2.7
@@ -66,6 +67,8 @@ async def _run(args: argparse.Namespace) -> None:
         _print(await mcp_server.team_form(args.team))
     elif args.command == "squad":
         _print(await mcp_server.get_squad(args.entry_id, args.gameweek))
+    elif args.command == "my-team":
+        _print(await mcp_server.get_my_team(args.entry_id))
     elif args.command == "analyze":
         _print(await mcp_server.analyze_my_squad(args.entry_id, args.horizon))
     elif args.command == "lineup":
@@ -140,6 +143,9 @@ def _build_parser() -> argparse.ArgumentParser:
         if name == "transfers":
             p.add_argument("--limit", type=int, default=8)
             p.add_argument("--bank", type=float, default=None)
+
+    p_myteam = sub.add_parser("my-team", help="Live authenticated squad (needs a session cookie)")
+    p_myteam.add_argument("--entry-id", type=int, default=None)
 
     p_league = sub.add_parser("league", help="Mini-league standings")
     p_league.add_argument("--league-id", type=int, default=None)

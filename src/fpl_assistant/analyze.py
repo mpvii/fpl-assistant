@@ -24,6 +24,8 @@ from collections.abc import Callable
 
 from . import state, strength
 from .fpl import (
+    AuthError,
+    FetchError,
     bootstrap,
     current_gameweek,
     elements,
@@ -31,7 +33,10 @@ from .fpl import (
     entry_history,
     entry_picks,
     fixtures,
+    my_team,
+    my_team_view,
     next_gameweek,
+    next_unfinished_gameweek_id,
     player_view,
     teams_by_id,
     upcoming_by_team,
@@ -216,8 +221,51 @@ def squad_gameweek(boot: dict) -> int:
     return max(finished) if finished else 1
 
 
-async def fetch_squad(entry_id: int, gameweek: int | None = None) -> dict:
+async def fetch_my_team(entry_id: int, session_id: str, *, boot: dict | None = None) -> dict:
+    """Fetch your live, authenticated team (pre-deadline).
+
+    Returns the same shape as :func:`fetch_squad`, plus the real ``free_transfers``,
+    ``transfers_made`` and ``chips``, with ``source="my-team"``. Only callers that
+    hold a session should use this; it raises
+    :class:`~fpl_assistant.http.AuthError` when the cookie is rejected and
+    :class:`~fpl_assistant.http.FetchError` when the upstream is unreachable.
+    """
+    boot = boot or await bootstrap()
+    data = await my_team(entry_id, session_id)
+    view = my_team_view(data, boot)
+    gw_id = next_unfinished_gameweek_id(boot) or squad_gameweek(boot)
+    return {
+        "gameweek": gw_id,
+        "source": "my-team",
+        "picks": data,
+        "squad": view["squad"],
+        "entry_history": {"bank": view["bank_tenths"], "value": view["value_tenths"]},
+        "free_transfers": view["free_transfers"],
+        "transfers_made": view["transfers_made"],
+        "chips": view["chips"],
+    }
+
+
+async def fetch_squad(
+    entry_id: int,
+    gameweek: int | None = None,
+    *,
+    session_id: str | None = None,
+) -> dict:
+    """Your current squad.
+
+    With a ``session_id`` (and no explicit ``gameweek``) we read your *live*
+    team from the authenticated endpoint, so a deadline-day transfer is visible
+    immediately. Any failure there degrades to the public picks for the active
+    gameweek.
+    """
     boot = await bootstrap()
+    if session_id and gameweek is None:
+        try:
+            return await fetch_my_team(entry_id, session_id, boot=boot)
+        except (AuthError, FetchError):
+            pass  # no session, or FPL said no - fall back to the public picks
+
     gw_id = gameweek or squad_gameweek(boot)
     picks = await entry_picks(entry_id, gw_id)
     teams = teams_by_id(boot)
@@ -235,9 +283,12 @@ async def fetch_squad(entry_id: int, gameweek: int | None = None) -> dict:
         squad.append(view)
     return {
         "gameweek": gw_id,
+        "source": "picks",
         "picks": picks,
         "squad": squad,
         "entry_history": picks.get("entry_history", {}),
+        "free_transfers": None,
+        "chips": None,
     }
 
 
@@ -264,22 +315,25 @@ def estimate_free_transfers(history: dict, cap: int = FT_CAP) -> int:
 # --------------------------------------------------------------------------- #
 # Squad analysis
 # --------------------------------------------------------------------------- #
-async def analyze_squad(entry_id: int, horizon: int = 5) -> dict:
+async def analyze_squad(entry_id: int, horizon: int = 5, *, session_id: str | None = None) -> dict:
     context = await load_context(horizon)
-    squad_data = await fetch_squad(entry_id)
+    squad_data = await fetch_squad(entry_id, session_id=session_id)
     history = await entry_history(entry_id)
     entry_info = await entry(entry_id)
 
     avg = context["avg_fdr_by_team"]
     scorer = make_scorer(avg)
     squad = squad_data["squad"]
+    source = squad_data.get("source")
 
     lineup = optimize_lineup(squad, scorer)
     hist = squad_data["entry_history"]
     manual = state.load_state()
 
     live_bank = round((hist.get("bank") or 0) / 10.0, 1)
-    if live_bank:
+    if source == "my-team":
+        bank, bank_source = live_bank, "live"
+    elif live_bank:
         bank, bank_source = live_bank, "api"
     elif manual.bank is not None:
         bank, bank_source = manual.bank, "manual"
@@ -288,7 +342,10 @@ async def analyze_squad(entry_id: int, horizon: int = 5) -> dict:
     value = round((hist.get("value") or 0) / 10.0, 1)
 
     ft_estimate = estimate_free_transfers(history)
-    if manual.free_transfers is not None:
+    live_ft = squad_data.get("free_transfers")
+    if live_ft is not None:
+        free_transfers, ft_source = int(live_ft), "live"
+    elif manual.free_transfers is not None:
         free_transfers, ft_source = manual.free_transfers, "manual"
     else:
         free_transfers, ft_source = ft_estimate, "estimate"
@@ -314,12 +371,14 @@ async def analyze_squad(entry_id: int, horizon: int = 5) -> dict:
     return {
         "manager": _manager_line(entry_info, history),
         "gameweek": squad_data["gameweek"],
+        "squad_source": source,
         "bank": bank,
         "bank_source": bank_source,
         "squad_value": value,
         "free_transfers": free_transfers,
         "free_transfers_source": ft_source,
         "free_transfers_estimate": ft_estimate,
+        "chips": squad_data.get("chips"),
         "formation": lineup.get("formation"),
         "projected_points": best_xi_value,
         "captain": lineup.get("captain"),
@@ -479,6 +538,7 @@ __all__ = [
     "optimize_lineup",
     "load_context",
     "fetch_squad",
+    "fetch_my_team",
     "squad_gameweek",
     "estimate_free_transfers",
     "analyze_squad",

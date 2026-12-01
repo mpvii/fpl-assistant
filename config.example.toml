@@ -10,6 +10,14 @@ entry_id = 0
 # Optional: a mini-league id you want quick standings for.
 league_id = 0
 
+# Optional: your FPL login session cookie, to read your *live* team (the one you
+# have saved for the next gameweek) before the deadline, with your real free
+# transfers and chips. Copy the 'sessionid' cookie value from a logged-in
+# fantasy.premierleague.com tab (DevTools -> Application -> Cookies). It is a
+# credential: this file is git-ignored, and the cookie is only ever sent to the
+# FPL API. Leave it unset to use the public data (last completed gameweek).
+# session_id = ""
+
 # Seconds a cached API response stays fresh. 1800 = 30 minutes.
 cache_ttl = 1800
 

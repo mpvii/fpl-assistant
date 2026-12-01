@@ -21,6 +21,8 @@ from mcp.server import MCPServer
 from . import analyze, footballdata, scout, state, strength, understat
 from .config import load_settings
 from .fpl import (
+    AuthError,
+    FetchError,
     bootstrap,
     current_gameweek,
     element_summary,
@@ -31,6 +33,13 @@ from .fpl import (
     next_gameweek,
     player_view,
     teams_by_id,
+)
+
+_SESSION_HINT = (
+    "No FPL session cookie set. To read your live team before a deadline - and "
+    "your real free transfers and chips - copy the 'sessionid' cookie from a "
+    "logged-in fantasy.premierleague.com tab and set FPL_SESSION_ID (or "
+    "session_id in config.toml). It is a credential: keep it out of git."
 )
 
 INSTRUCTIONS = """\
@@ -55,9 +64,12 @@ Ground rules when advising on a team:
   and say what would change your mind (injury news, price rise, rotation).
 - For transfers, respect the bank and any -4 hit; justify why a hit pays back.
 - Fetch the scout link or a press conference when a player's status is unclear.
-- The FPL API does not expose banked free transfers; the tools estimate them.
-  If the user tells you their real free-transfer count or budget, call set_state
-  to record it so every later tool uses the truth.
+- Your live team: if a session cookie is set (FPL_SESSION_ID / session_id), the
+  team tools read your *authenticated*, pre-deadline squad with your real bank,
+  free transfers and chips, marked source/source: live. Call get_my_team to see
+  it explicitly. Without a cookie they fall back to your last completed gameweek,
+  and the free transfers are an estimate - if the user tells you the real count,
+  call set_state so every later tool uses the truth.
 
 Set the FPL_ENTRY_ID environment variable (or entry_id in config.toml) so tools
 default to your team.
@@ -115,8 +127,32 @@ def _view(boot: dict, element: dict) -> dict:
     return player_view(element, teams_by_id(boot))
 
 
-def _resolve_bank(live_bank: float) -> tuple[float, str]:
-    """Live bank wins; a manually recorded bank is only a fallback."""
+def _session() -> str | None:
+    return load_settings().session_id
+
+
+async def _live_team(entry_id: int) -> tuple[dict | None, str | None]:
+    """Fetch the authenticated team if a session is set.
+
+    Returns ``(data, None)`` on success and ``(None, reason)`` otherwise, where
+    ``reason`` is ``unconfigured``, ``expired`` or ``unreachable``. Callers
+    degrade to the public picks rather than failing.
+    """
+    session_id = _session()
+    if not session_id:
+        return None, "unconfigured"
+    try:
+        return await analyze.fetch_my_team(entry_id, session_id), None
+    except AuthError:
+        return None, "expired"
+    except FetchError:
+        return None, "unreachable"
+
+
+def _resolve_bank(live_bank: float | None, *, live: bool = False) -> tuple[float, str]:
+    """Live (authenticated) bank wins, then the public bank, then the manual record."""
+    if live and live_bank is not None:
+        return live_bank, "live"
     if live_bank:
         return live_bank, "api"
     manual = state.load_state().bank
@@ -125,9 +161,11 @@ def _resolve_bank(live_bank: float) -> tuple[float, str]:
     return 0.0, "unknown"
 
 
-def _resolve_free_transfers(history: dict) -> tuple[int, str, int]:
-    """Manual free transfers win; otherwise fall back to the estimate."""
+def _resolve_free_transfers(history: dict, live_ft: int | None = None) -> tuple[int, str, int]:
+    """Live free transfers (authenticated) win, then a manual record, then the estimate."""
     estimate = analyze.estimate_free_transfers(history)
+    if live_ft is not None:
+        return int(live_ft), "live", estimate
     manual = state.load_state().free_transfers
     if manual is not None:
         return manual, "manual", estimate
@@ -381,17 +419,36 @@ async def fixture_ticker(horizon: int = 6, ascending: bool = True, limit: int = 
 # --------------------------------------------------------------------------- #
 @mcp.tool()
 async def get_entry(entry_id: int | None = None) -> dict:
-    """Your manager summary: team name, overall rank, total points, bank and value."""
+    """Your manager summary: team name, overall rank, total points, bank and value.
+
+    With a session cookie set, the bank, value and free transfers come from your
+    live team and are marked ``source: live``; otherwise they are as of the last
+    deadline (``api``) or your recorded values.
+    """
     eid = _resolve_entry(entry_id)
     info = await entry(eid)
     history = await entry_history(eid)
     current = history.get("current", [])
     last = current[-1] if current else {}
     manager = (f"{info.get('player_first_name', '')} {info.get('player_last_name', '')}").strip()
-    bank, bank_source = _resolve_bank(
-        round((last.get("bank") or info.get("last_deadline_bank") or 0) / 10.0, 1)
+
+    live, _reason = await _live_team(eid)
+    if live:
+        hist = live["entry_history"]
+        bank, bank_source = _resolve_bank(round((hist.get("bank") or 0) / 10.0, 1), live=True)
+        squad_value = round((hist.get("value") or 0) / 10.0, 1)
+    else:
+        bank, bank_source = _resolve_bank(
+            round((last.get("bank") or info.get("last_deadline_bank") or 0) / 10.0, 1)
+        )
+        squad_value = round((last.get("value") or info.get("last_deadline_value") or 0) / 10.0, 1)
+    free_transfers, ft_source, ft_estimate = _resolve_free_transfers(
+        history, live.get("free_transfers") if live else None
     )
-    free_transfers, ft_source, ft_estimate = _resolve_free_transfers(history)
+
+    chips_used = [c.get("name") for c in history.get("chips", [])]
+    if live:
+        chips_used = [c["name"] for c in live.get("chips") or [] if c.get("status") == "played"]
 
     return {
         "entry_id": eid,
@@ -401,35 +458,93 @@ async def get_entry(entry_id: int | None = None) -> dict:
         "overall_rank": info.get("summary_overall_rank"),
         "bank": bank,
         "bank_source": bank_source,
-        "squad_value": round((last.get("value") or info.get("last_deadline_value") or 0) / 10.0, 1),
+        "squad_value": squad_value,
         "free_transfers": free_transfers,
         "free_transfers_source": ft_source,
         "free_transfers_estimate": ft_estimate,
-        "chips_used": [c.get("name") for c in history.get("chips", [])],
+        "chips_used": chips_used,
+    }
+
+
+@mcp.tool()
+async def get_my_team(entry_id: int | None = None) -> dict:
+    """Your live, authenticated team - visible before a deadline.
+
+    The public API cannot show your squad until a gameweek has kicked off, so on
+    deadline day this is the only way to see the 15 you have actually saved, plus
+    your real bank, free transfers, chips, captain and vice. It needs a session
+    cookie (``FPL_SESSION_ID`` or ``session_id`` in config.toml); without one it
+    returns ``configured: false`` and the other tools fall back to your last
+    completed gameweek.
+    """
+    eid = _resolve_entry(entry_id)
+    if not _session():
+        return {"configured": False, "entry_id": eid, "hint": _SESSION_HINT}
+    try:
+        data = await analyze.fetch_my_team(eid, _session())
+    except AuthError as exc:
+        return {
+            "configured": True,
+            "ok": False,
+            "error": "session_rejected",
+            "detail": str(exc),
+            "hint": _SESSION_HINT,
+        }
+    except FetchError as exc:
+        return {"configured": True, "ok": False, "error": "unreachable", "detail": str(exc)}
+
+    hist = data["entry_history"]
+    squad = data["squad"]
+    chips = data.get("chips") or []
+    return {
+        "configured": True,
+        "ok": True,
+        "entry_id": eid,
+        "source": "my-team",
+        "gameweek": data["gameweek"],
+        "bank": round((hist.get("bank") or 0) / 10.0, 1),
+        "squad_value": round((hist.get("value") or 0) / 10.0, 1),
+        "free_transfers": data.get("free_transfers"),
+        "transfers_made_this_gw": data.get("transfers_made"),
+        "chips_available": [c for c in chips if c.get("status") == "available"],
+        "chips_used": [c for c in chips if c.get("status") == "played"],
+        "captain": next((p["name"] for p in squad if p.get("is_captain")), None),
+        "vice_captain": next((p["name"] for p in squad if p.get("is_vice_captain")), None),
+        "squad": squad,
     }
 
 
 @mcp.tool()
 async def get_squad(entry_id: int | None = None, gameweek: int | None = None) -> dict:
-    """Your current 15, with each player's live stats and captain/vice flags."""
+    """Your current 15, with each player's live stats and captain/vice flags.
+
+    Uses the authenticated live team when a session is set (and no explicit
+    gameweek is given), so a deadline-day transfer shows up immediately.
+    """
     eid = _resolve_entry(entry_id)
-    data = await analyze.fetch_squad(eid, gameweek)
+    data = await analyze.fetch_squad(eid, gameweek, session_id=_session())
     hist = data["entry_history"]
-    bank, bank_source = _resolve_bank(round((hist.get("bank") or 0) / 10.0, 1))
-    return {
+    live = data.get("source") == "my-team"
+    bank, bank_source = _resolve_bank(round((hist.get("bank") or 0) / 10.0, 1), live=live)
+    result = {
         "entry_id": eid,
         "gameweek": data["gameweek"],
+        "source": data.get("source"),
         "bank": bank,
         "bank_source": bank_source,
         "squad_value": round((hist.get("value") or 0) / 10.0, 1),
         "squad": data["squad"],
     }
+    if live:
+        result["free_transfers"] = data.get("free_transfers")
+        result["chips"] = data.get("chips")
+    return result
 
 
 @mcp.tool()
 async def analyze_my_squad(entry_id: int | None = None, horizon: int = 5) -> dict:
     """The headline view of your team: best XI, formation, flags, fixtures, notes."""
-    return await analyze.analyze_squad(_resolve_entry(entry_id), horizon)
+    return await analyze.analyze_squad(_resolve_entry(entry_id), horizon, session_id=_session())
 
 
 @mcp.tool()
@@ -437,10 +552,11 @@ async def optimize_lineup(entry_id: int | None = None, horizon: int = 5) -> dict
     """Best valid starting XI, bench order, captain and vice for the next gameweek."""
     eid = _resolve_entry(entry_id)
     context = await analyze.load_context(horizon)
-    squad_data = await analyze.fetch_squad(eid)
+    squad_data = await analyze.fetch_squad(eid, session_id=_session())
     scorer = analyze.make_scorer(context["avg_fdr_by_team"])
     result = analyze.optimize_lineup(squad_data["squad"], scorer)
     result["gameweek"] = context["next_gameweek"] or context["current_gameweek"]
+    result["squad_source"] = squad_data.get("source")
     return result
 
 
@@ -458,12 +574,13 @@ async def suggest_transfers(
     """
     eid = _resolve_entry(entry_id)
     context = await analyze.load_context(horizon)
-    squad_data = await analyze.fetch_squad(eid)
+    squad_data = await analyze.fetch_squad(eid, session_id=_session())
+    live = squad_data.get("source") == "my-team"
     if bank is not None:
         resolved_bank, bank_source = bank, "override"
     else:
         resolved_bank, bank_source = _resolve_bank(
-            round((squad_data["entry_history"].get("bank") or 0) / 10.0, 1)
+            round((squad_data["entry_history"].get("bank") or 0) / 10.0, 1), live=live
         )
     result = analyze.suggest_transfers(
         squad_data["squad"],
@@ -473,8 +590,11 @@ async def suggest_transfers(
         limit=limit,
         min_minutes=min_minutes,
     )
-    free_transfers, ft_source, ft_estimate = _resolve_free_transfers(await entry_history(eid))
+    free_transfers, ft_source, ft_estimate = _resolve_free_transfers(
+        await entry_history(eid), squad_data.get("free_transfers")
+    )
     result["gameweek"] = context["next_gameweek"] or context["current_gameweek"]
+    result["squad_source"] = squad_data.get("source")
     result["bank_source"] = bank_source
     result["free_transfers"] = free_transfers
     result["free_transfers_source"] = ft_source
