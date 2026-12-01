@@ -17,7 +17,7 @@ the part that reasons, explains and asks you the right questions.
   banked free transfers. Sign in once with `fpl login` and it reads the team you
   have *saved for the next gameweek* (visible before the deadline), with your
   real free transfers and chips; otherwise it uses your last completed gameweek
-  and records the free transfers you tell it.
+  and estimates the free transfers from your history.
 - **Best XI** - picks the highest-scoring valid formation, with bench order,
   captain and vice.
 - **Transfer ideas** - one-for-one swaps within your bank, ranked by projected
@@ -28,6 +28,10 @@ the part that reasons, explains and asks you the right questions.
   ticker across the whole league, and FPL's number alongside for comparison.
 - **Scouting** - each player's status, news, FPL scout risk fields and scout
   link, plus a page fetcher for scout articles and press conferences.
+- **Team news & injuries** - the day's **per-club press conferences** (Fantasy
+  Football Scout's Team News round-up) and, with a free API-Football key, a
+  structured injury list (player, type, reason). Both carry a source link and a
+  fetched-at time so you know how fresh the news is.
 - **A second opinion on the numbers** - Understat xG/xA/xGI per player and xG
   for/against per team, alongside the FPL API's own expected stats.
 
@@ -38,7 +42,14 @@ the part that reasons, explains and asks you the right questions.
 2. **football-data.co.uk** - a reliable second statistical source: one CSV per
    season, aggregated into an independent team table of points, goals, xG for
    and against, shots on target and recent form.
-3. **The open web** - the agent uses web search plus the `fetch_page` tool to
+3. **Fantasy Football Scout** - its rolling **Team News** round-up, the
+   community-standard digest of every manager's pre-deadline press conference,
+   split into one block per club. Discovered via the site's RSS feed; no key.
+4. **API-Football** (`api-sports.io`) - a **structured injury list** (player,
+   injury type, expected return) for the Premier League. Optional and keyed:
+   grab a free key and store it with `fpl api-key`. Skip it and everything else
+   still works.
+5. **The open web** - the agent uses web search plus the `fetch_page` tool to
    read scout reports and press conferences for late injury news. (Understat
    xG/xA/xGI per player is wired in too, but it is a best-effort scrape that
    some networks block; the tools simply return nothing when it fails.)
@@ -197,6 +208,9 @@ uv run fpl table
 uv run fpl form Arsenal
 uv run fpl scout "Saka" "Palmer"
 uv run fpl understat --sort xgi90
+uv run fpl team-news             # today's per-club press conferences (FFScout)
+uv run fpl injuries --team Arsenal  # structured injuries (needs `fpl api-key`)
+uv run fpl api-key --save        # store a free API-Football key in the Keychain
 ```
 
 ## MCP tools
@@ -223,6 +237,8 @@ uv run fpl understat --sort xgi90
 | `fetch_page` | Cleaned text from any scout/press web page |
 | `understat_players` | Understat xG/xA/xGI per player |
 | `understat_teams` | Understat xG for/against per team |
+| `team_news` | Today's per-club presser summaries (FFScout Team News) |
+| `api_football_injuries` | Structured injury list (API-Football, needs a key) |
 
 ## How the scoring works
 
@@ -306,7 +322,7 @@ src/fpl_assistant/
   strength.py     our own fixture-difficulty model (results, form, xG)
   understat.py    Understat xG/xA/xGI source (best-effort)
   scout.py        scout fields + readable page text
-  state.py        your recorded free transfers / bank (persists)
+  teamnews.py     team news (FFScout) + structured injuries (API-Football)
   analyze.py      lineup, squad and transfer logic
   mcp_server.py   the MCP tools
   cli.py          the human CLI

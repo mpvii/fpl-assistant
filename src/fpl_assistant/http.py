@@ -126,6 +126,7 @@ class HttpClient:
         ttl: int | None = None,
         force: bool = False,
         auth_read: bool = False,
+        headers: dict[str, str] | None = None,
     ) -> str:
         if auth_read:
             return await self._get_authed(url)
@@ -138,7 +139,7 @@ class HttpClient:
 
         client = await self._get_client()
         try:
-            response = await client.get(url)
+            response = await client.get(url, headers=headers)
             response.raise_for_status()
         except httpx.HTTPError as exc:
             stale = self._read_cache(url, None)  # ignore TTL, prefer any data over none
@@ -157,8 +158,9 @@ class HttpClient:
         ttl: int | None = None,
         force: bool = False,
         auth_read: bool = False,
+        headers: dict[str, str] | None = None,
     ) -> Any:
-        text = await self.get_text(url, ttl=ttl, force=force, auth_read=auth_read)
+        text = await self.get_text(url, ttl=ttl, force=force, auth_read=auth_read, headers=headers)
         try:
             return json.loads(text)
         except json.JSONDecodeError as exc:

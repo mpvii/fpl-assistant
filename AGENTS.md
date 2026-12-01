@@ -17,7 +17,7 @@ src/fpl_assistant/     the Python package
   strength.py          our own fixture difficulty (results, form, xG); pure
   understat.py         Understat xG/xA/xGI - best-effort, may return empty
   scout.py             scout fields + readable page text
-  state.py             your recorded free transfers / bank (persists)
+  teamnews.py          team news (Fantasy Football Scout) + injuries (API-Football)
   analyze.py           lineup, squad and transfer logic (pure, unit-tested)
   mcp_server.py        the MCP tools (MCPServer from mcp>=2)
   cli.py               the `fpl` command for humans
@@ -42,7 +42,10 @@ scripts/install_global.sh        global OpenCode install (service + config + age
   average into the scorer instead of FPL's 1-5 FDR (still returned as
   `fpl_difficulty` for comparison). Keep it that way - FPL's FDR is laggy.
 - Every network failure degrades to cached/stale data or an empty result, never
-  a crash mid-conversation.
+  a crash mid-conversation. This includes the scrapes: `teamnews.py` returns an
+  empty, clearly-labelled result (with a `source_url`/`fetched_at`) when a page
+  changes shape, so parsers are written against the live HTML and covered by
+  offline tests.
 - The MCP SDK is **v2** (`from mcp.server import MCPServer`), not `FastMCP`.
 
 ## Commands
@@ -88,3 +91,10 @@ uv run fpl-assistant-mcp --transport streamable-http --port 8765  # MCP server o
   password there, so later logins auto-fill the form; the refresh token is stored
   there too. `FPL_REFRESH_TOKEN` remains an env seed, and
   `FPL_DISABLE_KEYCHAIN=1` forces the file fallback (tests set it).
+- **Team news** comes from Fantasy Football Scout's Team News round-up
+  (`teamnews.scout_team_news`): discovered via its RSS feed, fetched, and split
+  into one block per club. No key. The **structured injury list** is API-Football
+  (`api-sports.io/injuries`), keyed: the key lives in the Keychain (item
+  `api-football`, written by `fpl api-key --save`) or `FPL_API_FOOTBALL_KEY`, and
+  the tool returns `configured: false` without one. Both are best-effort, cached,
+  and always carry `source_url` + `fetched_at` so the agent cites the source.

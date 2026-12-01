@@ -15,6 +15,19 @@ is saying.
   `news`, `chance_of_playing`, `scout_risks` and `scout_news_link`.
 - Follow the `scout_news_link` with `fpl_fetch_page` for the full scout write-up.
 
+## Club team news and injuries
+
+- `fpl_team_news` - Fantasy Football Scout's rolling Team News round-up, split
+  into one block per club (`team`, `team_short`, `summary`) plus a `key_updates`
+  digest. The fastest read on fit/doubt/rotation across the league; it carries
+  `source_url` and `fetched_at`, so say *when* the news is from.
+- `fpl_api_football_injuries` - a structured injury list (player, injury type,
+  reason) for the Premier League. Needs a free API-Football key (`fpl api-key`);
+  without one it returns `configured: false`, so fall back to `fpl_team_news`.
+- Both are *today's* truth, not a guarantee. The FPL flag can lag the presser and
+  vice versa: when they disagree, lead with the newest, most direct source (the
+  manager's own words) and flag the conflict rather than picking silently.
+
 ## The wider web
 
 - Search the web for the latest on a player (team news, press conferences,

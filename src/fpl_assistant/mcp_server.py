@@ -18,7 +18,7 @@ import os
 
 from mcp.server import MCPServer
 
-from . import analyze, auth, footballdata, scout, strength, understat
+from . import analyze, auth, footballdata, scout, strength, teamnews, understat
 from .config import load_settings
 from .fpl import (
     AuthError,
@@ -46,9 +46,11 @@ INSTRUCTIONS = """\
 This server gives live Fantasy Premier League data and analysis.
 
 Data sources: the official FPL API (stats, xG/xA, prices, fixtures, scout
-fields), football-data.co.uk (an independent team xG/shots/form source), and a
-page fetcher for scout articles and press conferences found with web search.
-(Understat xG/xA/xGI is also wired in, but best-effort.)
+fields), football-data.co.uk (an independent team xG/shots/form source),
+Fantasy Football Scout's Team News round-up (managers' pressers, per club),
+API-Football's structured injury list (with a key), and a page fetcher for
+scout articles and press conferences found with web search. (Understat
+xG/xA/xGI is also wired in, but best-effort.)
 
 Fixture difficulty is OUR OWN model, not FPL's laggy 1-5 rating: an opponent is
 rated from points per game, recent form and xG, then nudged for venue. Use
@@ -663,6 +665,32 @@ async def understat_teams(limit: int = 20) -> dict:
     """Understat per-team xG for/against and xG difference (attacking/defensive strength)."""
     teams = await understat.league_teams()
     return {"source": "understat", "teams": teams[:limit]}
+
+
+# --------------------------------------------------------------------------- #
+# Tools: team news & injuries
+# --------------------------------------------------------------------------- #
+@mcp.tool()
+async def team_news(max_clubs: int | None = None) -> dict:
+    """Latest club team news: managers' press conferences, injuries and doubts.
+
+    Reads Fantasy Football Scout's rolling Team News round-up and returns one
+    block per club (``team``, ``team_short``, ``summary``) plus a ``key_updates``
+    digest. Always carries ``source_url`` and ``fetched_at`` - cite the source and
+    re-check near the deadline, as this is today's truth, not a guarantee.
+    """
+    return await teamnews.scout_team_news(max_clubs=max_clubs)
+
+
+@mcp.tool()
+async def api_football_injuries(team: str | None = None, player: str | None = None) -> dict:
+    """Structured injury list (player, type, reason) from API-Football.
+
+    Needs a free API-Football key (`fpl api-key`, or FPL_API_FOOTBALL_KEY);
+    without one it returns ``configured: false``. Optionally filter by ``team`` or
+    ``player`` (case-insensitive substring).
+    """
+    return await teamnews.api_football_injuries(team=team, player=player)
 
 
 def main() -> None:

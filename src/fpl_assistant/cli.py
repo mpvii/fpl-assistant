@@ -19,7 +19,7 @@ import json
 import sys
 from typing import Any, NoReturn
 
-from . import auth, keychain, login, mcp_server, scout
+from . import auth, keychain, login, mcp_server, scout, teamnews
 from .config import load_settings
 from .fpl import bootstrap, elements, me, player_view, teams_by_id
 
@@ -45,6 +45,25 @@ async def _detect_entry() -> int | None:
     info = await _me()
     player = (info.get("account") or {}).get("player") or {}
     return player.get("entry")
+
+
+def _api_key(args: argparse.Namespace) -> dict:
+    """Store/forget/report the API-Football key. The key never touches argv."""
+    if args.forget:
+        return {"api_football_key_removed": keychain.delete(teamnews.API_FOOTBALL_KEY_ACCOUNT)}
+    if args.save:
+        if not keychain.available():
+            return {"saved": False, "error": "Keychain unavailable (needs macOS + `security`)"}
+        import getpass
+
+        secret = getpass.getpass("API-Football key (hidden): ").strip()
+        if not secret:
+            return {"saved": False, "error": "no key entered"}
+        return {"api_football_key_saved": keychain.set(teamnews.API_FOOTBALL_KEY_ACCOUNT, secret)}
+    return {
+        "configured": teamnews.api_football_configured(),
+        "source": "FPL_API_FOOTBALL_KEY env var or the macOS Keychain (item 'api-football')",
+    }
 
 
 async def _run(args: argparse.Namespace) -> None:
@@ -136,6 +155,12 @@ async def _run(args: argparse.Namespace) -> None:
         _print(await mcp_server.understat_players(args.sort, args.limit, args.min_minutes))
     elif args.command == "understat-teams":
         _print(await mcp_server.understat_teams(args.limit))
+    elif args.command == "team-news":
+        _print(await mcp_server.team_news(args.max_clubs))
+    elif args.command == "injuries":
+        _print(await mcp_server.api_football_injuries(args.team, args.player))
+    elif args.command == "api-key":
+        _print(_api_key(args))
     elif args.command == "page":
         _print(await scout.fetch_page_text(args.url, args.max_chars))
     else:  # pragma: no cover - argparse enforces known commands
@@ -226,6 +251,17 @@ def _build_parser() -> argparse.ArgumentParser:
 
     p_ust = sub.add_parser("understat-teams", help="Understat team xG for/against")
     p_ust.add_argument("--limit", type=int, default=20)
+
+    p_news = sub.add_parser("team-news", help="Latest club team news (FFScout pressers)")
+    p_news.add_argument("--max-clubs", type=int, default=None, dest="max_clubs")
+
+    p_inj = sub.add_parser("injuries", help="Structured injury list (API-Football, needs a key)")
+    p_inj.add_argument("--team", default=None)
+    p_inj.add_argument("--player", default=None)
+
+    p_key = sub.add_parser("api-key", help="Store/forget the API-Football key (Keychain)")
+    p_key.add_argument("--save", action="store_true", help="Prompt (hidden) and store it")
+    p_key.add_argument("--forget", action="store_true", help="Delete the stored key")
 
     p_page = sub.add_parser("page", help="Fetch a page as text")
     p_page.add_argument("url")
