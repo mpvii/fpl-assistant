@@ -14,7 +14,7 @@ the part that reasons, explains and asks you the right questions.
 ## What it does
 
 - **Your squad, live** - pulls your actual 15, plus bank, squad value and your
-  banked free transfers. With an optional session cookie it reads the team you
+  banked free transfers. Sign in once with `fpl login` and it reads the team you
   have *saved for the next gameweek* (visible before the deadline), with your
   real free transfers and chips; otherwise it uses your last completed gameweek
   and records the free transfers you tell it.
@@ -101,29 +101,34 @@ Inside OpenCode you can just say *"I have 3 free transfers and £2.7m in the
 bank"* and the agent calls the `set_state` tool for you. The bank you give is
 only a fallback - the live bank from the API always wins when it is available.
 
-### See your live team before the deadline (optional)
+### See your live team before the deadline (sign in)
 
 The public API cannot show your squad until a gameweek has kicked off, and it
-never exposes banked free transfers. If you want the assistant to see the team
-you have actually saved on deadline day - with your real free transfers and
-chips - give it your FPL session cookie:
+never exposes banked free transfers. To see the team you have actually saved on
+deadline day - with your real free transfers and chips - sign in once:
 
-1. Log in to fantasy.premierleague.com and open your browser's DevTools.
-2. Copy the value of the `sessionid` cookie (Application -> Cookies).
-3. Set it in your config or the environment:
+```sh
+uv sync --extra login                    # adds Playwright
+uv run playwright install chromium       # fetches the browser
+uv run fpl login                         # opens a browser; log in as usual
+```
 
-   ```sh
-   export FPL_SESSION_ID=<the cookie value>
-   # or put it in ~/.config/fpl-assistant/config.toml:
-   # session_id = "<the cookie value>"
-   ```
+A browser window opens; log in to Fantasy Premier League normally (SSO, 2FA and
+Cloudflare all work because it is a real browser). Once you are in, the window
+closes and the tool stores a **refresh token** in
+`~/.config/fpl-assistant/tokens.json` (mode 600). From then on it exchanges and
+rotates that token automatically - you never copy a cookie or re-enter a
+password.
 
-When it is set, `get_my_team` (and the squad tools) read the live team and label
-the source `live`; when the cookie expires they fall back to the public data
-without failing. The cookie is a credential: it stays in your local config
-(never in this repo), is only ever sent to the FPL API, and is never written to
-the response cache. This is a **read-only** integration - nothing here changes
-your team.
+This works because FPL replaced the old `sessionid` cookie with **PingOne OIDC**:
+the API now wants an `X-API-Authorization: Bearer <access_token>` header, and the
+durable credential is the OIDC refresh token. `fpl auth-status` shows whether you
+are signed in; `fpl logout` forgets the token.
+
+Once signed in, `get_my_team` (and the squad tools) read the live team and label
+the source `live`; the token is only ever sent to FPL, and never written to the
+response cache. This is a **read-only** integration - nothing here changes your
+team.
 
 ## Using it in OpenCode
 
@@ -171,7 +176,9 @@ The same tools are available as a CLI, handy for a quick look:
 ```sh
 uv run fpl status
 uv run fpl squad
-uv run fpl my-team              # live, authenticated squad (needs a session cookie)
+uv run fpl login                # sign in via a browser (stores a refresh token)
+uv run fpl auth-status          # are you signed in?
+uv run fpl my-team              # live, authenticated squad (needs `fpl login`)
 uv run fpl analyze
 uv run fpl lineup
 uv run fpl transfers --limit 5
@@ -193,6 +200,7 @@ uv run fpl understat --sort xgi90
 | Tool | What it returns |
 | --- | --- |
 | `status` | Config, current/next gameweek and deadline |
+| `auth_status` | Whether you are signed in to FPL and when the token expires |
 | `list_players` | Filtered, sorted players with live stats |
 | `get_player` | One player, recent history and upcoming fixtures |
 | `fixture_difficulty` | A team's next N fixtures with **our own** difficulty |
@@ -256,8 +264,8 @@ degrades to goals-per-game when the second source is unavailable.
 ## Limitations
 
 - **Free transfers default to an estimate.** The FPL API doesn't expose banked
-  FTs, so the tool reconstructs them from your history - unless you set a
-  session cookie (the true value) or record it with `set_state`.
+  FTs, so the tool reconstructs them from your history - unless you are signed in
+  (the true value) or record it with `set_state`.
 - **Sell prices are approximated** at current price (purchase prices aren't in
   the public API).
 - **Understat is a best-effort scrape.** Some networks block it; when that
@@ -273,6 +281,10 @@ uv run pytest      # unit tests (pure logic, no network)
 uv run ruff check  # lint
 uv run ruff format # format
 
+# sign-in needs the optional extra + a browser
+uv sync --extra login
+uv run playwright install chromium
+
 # the MCP server: stdio by default, or HTTP for the shared service
 uv run fpl-assistant-mcp
 uv run fpl-assistant-mcp --transport streamable-http --port 8765
@@ -282,7 +294,9 @@ uv run fpl-assistant-mcp --transport streamable-http --port 8765
 
 ```
 src/fpl_assistant/
-  config.py       entry id, session cookie, cache location, season
+  config.py       entry id, optional token seed, cache location, season
+  auth.py         PingOne OIDC: refresh-token exchange, rotation, Bearer header
+  login.py        browser-driven sign-in (Playwright) for `fpl login`
   http.py         cached, polite HTTP
   fpl.py          official FPL API client + derived helpers
   footballdata.py football-data.co.uk source (xG, shots, form)

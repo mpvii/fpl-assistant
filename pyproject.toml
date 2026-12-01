@@ -17,6 +17,11 @@ dependencies = [
   "uvicorn>=0.30",
 ]
 
+[project.optional-dependencies]
+# Only needed for `fpl login` (browser-driven sign-in). Everything else works
+# without it. After installing, fetch the browser: `playwright install chromium`.
+login = ["playwright>=1.40"]
+
 [project.scripts]
 fpl-assistant-mcp = "fpl_assistant.mcp_server:main"
 fpl = "fpl_assistant.cli:main"

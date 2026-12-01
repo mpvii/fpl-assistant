@@ -6,9 +6,9 @@ a disk cache with per-endpoint TTLs, and a stale-cache fallback when the
 upstream is having a bad day. A failed lookup should degrade to older data,
 never to a stack trace in the middle of a team-selection conversation.
 
-A few endpoints (your live, pre-deadline team and free transfers) need your
-login session cookie. Those reads are opt-in, carry the cookie, and skip the
-shared cache entirely - see ``_get_authed``.
+A few endpoints (your live, pre-deadline team and free transfers) need you to be
+signed in. Bearer-authenticated reads skip the shared cache entirely (private,
+time-sensitive data) and surface a rejected token as :class:`AuthError`.
 """
 
 from __future__ import annotations
@@ -23,6 +23,7 @@ from typing import Any
 
 import httpx
 
+from . import auth
 from .config import load_settings
 
 # Keep the transport libraries quiet; on stdio, chatter must not compete with logs.
@@ -35,7 +36,7 @@ class FetchError(RuntimeError):
 
 
 class AuthError(FetchError):
-    """An authenticated request was rejected: the session cookie is missing or expired."""
+    """An authenticated request was rejected, or no credential is configured."""
 
 
 class HttpClient:
@@ -89,22 +90,29 @@ class HttpClient:
         except OSError:
             pass  # a cache we cannot write is not fatal
 
-    async def _get_authed(self, url: str, cookies: dict[str, str]) -> str:
+    async def _get_authed(self, url: str) -> str:
         """A private read (your team before the deadline): always live, never cached.
 
         We do not fall back to a stale cache here - old squad data is worse than a
-        clear error - and we surface a rejected session as :class:`AuthError` so
-        the caller can tell the user to refresh their cookie.
+        clear error - and we surface a missing/rejected credential as
+        :class:`AuthError` so the caller can tell the user to run ``fpl login``.
         """
+        try:
+            token = await auth.access_token()
+        except auth.AuthNotConfigured as exc:
+            raise AuthError(str(exc)) from exc
+        except auth.AuthExpired as exc:
+            raise AuthError(str(exc)) from exc
+
         client = await self._get_client()
         try:
-            response = await client.get(url, cookies=cookies)
+            response = await client.get(url, headers={auth.AUTH_HEADER: f"Bearer {token}"})
             response.raise_for_status()
         except httpx.HTTPStatusError as exc:
             if exc.response.status_code in (401, 403):
                 raise AuthError(
                     f"GET {url} was rejected ({exc.response.status_code}); "
-                    "your FPL session cookie is missing or has expired."
+                    "your FPL login has expired - run `fpl login` again."
                 ) from exc
             raise FetchError(f"GET {url} failed: {exc}") from exc
         except httpx.HTTPError as exc:
@@ -117,10 +125,10 @@ class HttpClient:
         *,
         ttl: int | None = None,
         force: bool = False,
-        cookies: dict[str, str] | None = None,
+        auth_read: bool = False,
     ) -> str:
-        if cookies:
-            return await self._get_authed(url, cookies)
+        if auth_read:
+            return await self._get_authed(url)
 
         ttl = self.settings.cache_ttl if ttl is None else ttl
         if not force:
@@ -148,9 +156,9 @@ class HttpClient:
         *,
         ttl: int | None = None,
         force: bool = False,
-        cookies: dict[str, str] | None = None,
+        auth_read: bool = False,
     ) -> Any:
-        text = await self.get_text(url, ttl=ttl, force=force, cookies=cookies)
+        text = await self.get_text(url, ttl=ttl, force=force, auth_read=auth_read)
         try:
             return json.loads(text)
         except json.JSONDecodeError as exc:

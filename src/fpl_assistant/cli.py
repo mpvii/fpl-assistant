@@ -4,8 +4,9 @@ Handy for eyeballing output or wiring into a cron/notify job without an agent:
 
     fpl status
     fpl players --position MID --sort xgi90 --limit 10
+    fpl login                 # sign in via a browser (stores a refresh token)
     fpl squad                 # uses FPL_ENTRY_ID
-    fpl my-team               # live, authenticated squad (needs FPL_SESSION_ID)
+    fpl my-team               # live, authenticated squad (needs fpl login)
     fpl transfers
     fpl understat --sort xgi90
     fpl set-state --free-transfers 3 --bank 2.7
@@ -16,19 +17,55 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
-from typing import Any
+import sys
+from typing import Any, NoReturn
 
-from . import mcp_server, scout, state
-from .fpl import bootstrap, elements, player_view, teams_by_id
+from . import auth, login, mcp_server, scout, state
+from .fpl import bootstrap, elements, me, player_view, teams_by_id
 
 
 def _print(data: Any) -> None:
     print(json.dumps(data, indent=2, default=str))
 
 
+def _fail(message: str) -> NoReturn:
+    print(message, file=sys.stderr)
+    raise SystemExit(1)
+
+
+async def _me() -> dict:
+    try:
+        account = await me()
+    except Exception as exc:  # noqa: BLE001 - a CLI should print, not traceback
+        return {"configured": auth.configured(), "error": str(exc)}
+    return {"configured": auth.configured(), "account": account}
+
+
+async def _detect_entry() -> int | None:
+    info = await _me()
+    player = (info.get("account") or {}).get("player") or {}
+    return player.get("entry")
+
+
 async def _run(args: argparse.Namespace) -> None:
     if args.command == "status":
         _print(await mcp_server.status())
+    elif args.command == "login":
+        try:
+            summary = login.run_login(timeout=args.timeout, headless=args.headless)
+        except (login.PlaywrightMissing, TimeoutError, RuntimeError) as exc:
+            _fail(str(exc))
+        detected = await _detect_entry()
+        if detected:
+            summary["entry_id"] = detected
+        _print(summary)
+    elif args.command == "logout":
+        auth.clear_tokens()
+        _print({"signed_out": True, "tokens_file": str(auth.tokens_path())})
+    elif args.command == "auth-status":
+        _print(auth.status())
+    elif args.command == "me":
+        _print(await _me())
     elif args.command == "state":
         _print({"state": state.load_state().as_dict(), "state_file": str(state.state_path())})
     elif args.command == "set-state":
@@ -97,6 +134,16 @@ def _build_parser() -> argparse.ArgumentParser:
 
     sub.add_parser("status", help="Config and current/next gameweek")
 
+    p_login = sub.add_parser("login", help="Sign in via a browser (stores a refresh token)")
+    p_login.add_argument("--timeout", type=float, default=300.0, help="Seconds to wait for login")
+    p_login.add_argument(
+        "--headless", action="store_true", help="No visible window (rarely useful)"
+    )
+
+    sub.add_parser("logout", help="Forget the stored FPL token")
+    sub.add_parser("auth-status", help="Show whether you are signed in to FPL")
+    sub.add_parser("me", help="Your FPL account (needs login)")
+
     sub.add_parser("state", help="Show your recorded free transfers / bank")
 
     p_setstate = sub.add_parser("set-state", help="Record your real free transfers / bank")
@@ -144,7 +191,7 @@ def _build_parser() -> argparse.ArgumentParser:
             p.add_argument("--limit", type=int, default=8)
             p.add_argument("--bank", type=float, default=None)
 
-    p_myteam = sub.add_parser("my-team", help="Live authenticated squad (needs a session cookie)")
+    p_myteam = sub.add_parser("my-team", help="Live authenticated squad (needs `fpl login`)")
     p_myteam.add_argument("--entry-id", type=int, default=None)
 
     p_league = sub.add_parser("league", help="Mini-league standings")

@@ -76,20 +76,30 @@ async def entry_history(entry_id: int, *, force: bool = False) -> dict:
     return await client().get_json(f"{BASE}/entry/{entry_id}/history/", ttl=TTL_ENTRY, force=force)
 
 
-async def my_team(entry_id: int, session_id: str, *, force: bool = False) -> dict:
+async def my_team(entry_id: int, *, force: bool = False) -> dict:
     """Your *live* team - the authenticated endpoint.
 
     This is the only endpoint that shows your uncommitted squad before a
     deadline (the public ``entry_picks`` only exists once a gameweek has
     started), and the only one that reports your real free transfers, bank and
-    chips. It carries your ``sessionid`` cookie and is never cached. Treat the
-    cookie as a credential: it lives in config/env, never in the repo.
+    chips. It is sent with ``X-API-Authorization: Bearer <access_token>`` (see
+    :mod:`fpl_assistant.auth`) and is never cached.
     """
     return await client().get_json(
         f"{BASE}/my-team/{entry_id}/",
-        cookies={"sessionid": session_id},
+        auth_read=True,
         force=force,
     )
+
+
+async def me(*, force: bool = False) -> dict:
+    """The signed-in account: ``{"player": ..., "watched": [...]}``.
+
+    Unauthenticated it returns ``{"player": None}``; authenticated, ``player``
+    carries your entry id, so this doubles as a login check and an entry-id
+    lookup. Sent with the same Bearer header as :func:`my_team`.
+    """
+    return await client().get_json(f"{BASE}/me/", auth_read=True, force=force)
 
 
 async def league_standings(league_id: int, page: int = 1, *, force: bool = False) -> dict:
@@ -375,6 +385,7 @@ __all__ = [
     "entry_history",
     "my_team",
     "my_team_view",
+    "me",
     "league_standings",
     "teams_by_id",
     "elements",

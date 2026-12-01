@@ -15,16 +15,17 @@ every step every time.
   `config.toml`) or find it with `scripts/find_entry.py`.
 - If the user tells you their **free-transfer count or bank**, call
   `fpl_set_state` so every later tool uses the truth (`fpl_clear_state` returns
-  to the estimate). The tools report the number's source: `live` (from a session
-  cookie) beats `manual` (recorded) beats `estimate`. Believe it in that order.
+  to the estimate). The tools report the number's source: `live` (signed in via
+  `fpl login`) beats `manual` (recorded) beats `estimate`. Believe it in that
+  order.
 
 ## 2. See the squad
 
-- `fpl_get_my_team` - your live, saved squad if a session cookie is configured:
-  the 15 you have actually set for the next gameweek, with real bank, free
-  transfers and chips. On deadline day this is the source of truth; if it reports
-  `configured: false`, fall back to the tools below and say the picture is as of
-  your last completed gameweek.
+- `fpl_get_my_team` - your live, saved squad if the user is signed in
+  (`fpl login`): the 15 you have actually set for the next gameweek, with real
+  bank, free transfers and chips. On deadline day this is the source of truth; if
+  it reports `configured: false`, fall back to the tools below and say the
+  picture is as of your last completed gameweek.
 - `fpl_analyze_my_squad` - the headline: best XI, formation, projected points,
   captain, flagged players, price changes, and notes. It reports `squad_source`
   (`my-team` = live, `picks` = last completed gameweek).
@@ -45,8 +46,9 @@ every step every time.
   - A -4 is worth it when the gain clears the hit over the next couple of
     gameweeks, or when the move is a genuine long-term fix.
   - Watch the **free-transfer count** and the **bank**; a move that leaves no
-    money for next week may not be worth it. Free transfers are `live` with a
-    session cookie, else `manual` if recorded, else an estimate - say which.
+    money for next week may not be worth it. Free transfers are `live` when the
+    user is signed in (`fpl login`), else `manual` if recorded, else an estimate
+    - say which.
   - Check **fixtures**: a good player with a brutal run is not a good buy now.
 
 ## 5. Bring in a second opinion

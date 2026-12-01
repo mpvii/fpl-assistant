@@ -22,7 +22,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
-from . import state, strength
+from . import auth, state, strength
 from .fpl import (
     AuthError,
     FetchError,
@@ -221,17 +221,17 @@ def squad_gameweek(boot: dict) -> int:
     return max(finished) if finished else 1
 
 
-async def fetch_my_team(entry_id: int, session_id: str, *, boot: dict | None = None) -> dict:
+async def fetch_my_team(entry_id: int, *, boot: dict | None = None) -> dict:
     """Fetch your live, authenticated team (pre-deadline).
 
     Returns the same shape as :func:`fetch_squad`, plus the real ``free_transfers``,
     ``transfers_made`` and ``chips``, with ``source="my-team"``. Only callers that
-    hold a session should use this; it raises
-    :class:`~fpl_assistant.http.AuthError` when the cookie is rejected and
-    :class:`~fpl_assistant.http.FetchError` when the upstream is unreachable.
+    hold a credential should use this; it raises
+    :class:`~fpl_assistant.http.AuthError` when the token is missing or rejected
+    and :class:`~fpl_assistant.http.FetchError` when the upstream is unreachable.
     """
     boot = boot or await bootstrap()
-    data = await my_team(entry_id, session_id)
+    data = await my_team(entry_id)
     view = my_team_view(data, boot)
     gw_id = next_unfinished_gameweek_id(boot) or squad_gameweek(boot)
     return {
@@ -246,25 +246,20 @@ async def fetch_my_team(entry_id: int, session_id: str, *, boot: dict | None = N
     }
 
 
-async def fetch_squad(
-    entry_id: int,
-    gameweek: int | None = None,
-    *,
-    session_id: str | None = None,
-) -> dict:
+async def fetch_squad(entry_id: int, gameweek: int | None = None) -> dict:
     """Your current squad.
 
-    With a ``session_id`` (and no explicit ``gameweek``) we read your *live*
-    team from the authenticated endpoint, so a deadline-day transfer is visible
+    If you are signed in (``fpl login``) and no explicit ``gameweek`` was asked
+    for, we read your *live* team, so a deadline-day transfer is visible
     immediately. Any failure there degrades to the public picks for the active
     gameweek.
     """
     boot = await bootstrap()
-    if session_id and gameweek is None:
+    if gameweek is None and auth.configured():
         try:
-            return await fetch_my_team(entry_id, session_id, boot=boot)
+            return await fetch_my_team(entry_id, boot=boot)
         except (AuthError, FetchError):
-            pass  # no session, or FPL said no - fall back to the public picks
+            pass  # no credential, or FPL said no - fall back to the public picks
 
     gw_id = gameweek or squad_gameweek(boot)
     picks = await entry_picks(entry_id, gw_id)
@@ -315,9 +310,9 @@ def estimate_free_transfers(history: dict, cap: int = FT_CAP) -> int:
 # --------------------------------------------------------------------------- #
 # Squad analysis
 # --------------------------------------------------------------------------- #
-async def analyze_squad(entry_id: int, horizon: int = 5, *, session_id: str | None = None) -> dict:
+async def analyze_squad(entry_id: int, horizon: int = 5) -> dict:
     context = await load_context(horizon)
-    squad_data = await fetch_squad(entry_id, session_id=session_id)
+    squad_data = await fetch_squad(entry_id)
     history = await entry_history(entry_id)
     entry_info = await entry(entry_id)
 

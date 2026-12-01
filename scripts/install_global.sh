@@ -15,6 +15,9 @@
 # OpenCode does not spawn (and leak) a stdio process per session. Re-run this
 # after pulling changes; it is idempotent. It never sets a global default agent
 # - `fpl` stays opt-in per session.
+#
+# To also install the browser-driven sign-in (`fpl login`), run with
+# FPL_WITH_LOGIN=1 - it adds Playwright and downloads Chromium.
 set -euo pipefail
 
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -29,8 +32,14 @@ if ! command -v uv >/dev/null 2>&1; then
   exit 1
 fi
 
-# 1: make the venv current, then (re)start the shared HTTP service
-(cd "$REPO_DIR" && uv sync --quiet)
+# 1: make the venv current, then (re)start the shared HTTP service.
+# --inexact keeps any extra already installed (e.g. the `login` extra), so a
+# re-run does not silently remove Playwright.
+(cd "$REPO_DIR" && uv sync --quiet --inexact)
+if [[ "${FPL_WITH_LOGIN:-0}" == "1" ]]; then
+  echo "installing the browser-login extra (Playwright + Chromium)..."
+  (cd "$REPO_DIR" && uv sync --quiet --inexact --extra login && uv run playwright install chromium)
+fi
 bash "$REPO_DIR/scripts/install_http_service.sh"
 
 mkdir -p "$AGENTS_DIR"
@@ -79,4 +88,5 @@ echo "  MCP server   fpl    -> http://127.0.0.1:$PORT/mcp  (launchd: com.fplassi
 echo "  Agent        fpl    -> $AGENTS_DIR/fpl.md"
 echo "  Skills       fpl-team, fpl-scout -> $SKILLS_DIR"
 echo
+echo "To read your live team:  uv run fpl login   (or FPL_WITH_LOGIN=1 bash scripts/install_global.sh)"
 echo "Check it:  opencode mcp list | grep fpl"

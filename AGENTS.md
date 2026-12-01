@@ -7,7 +7,9 @@ FPL data and analysis as MCP tools, wrapped in an OpenCode agent and two skills.
 
 ```
 src/fpl_assistant/     the Python package
-  config.py            entry id, session cookie, cache location, season
+  config.py            entry id, optional token seed, cache location, season
+  auth.py              PingOne OIDC: refresh-token exchange, rotation, Bearer
+  login.py             browser-driven sign-in (Playwright) for `fpl login`
   http.py              cached, polite HTTP (httpx)
   fpl.py               official FPL API + derived helpers
   footballdata.py      football-data.co.uk (xG, shots, form) - the 2nd source
@@ -50,6 +52,7 @@ uv run pytest           # tests (offline)
 uv run ruff check .     # lint
 uv run ruff format .    # format
 uv run fpl status       # hit the live API
+uv run fpl login        # sign in via a browser (needs `uv sync --extra login` + chromium)
 uv run fpl-assistant-mcp                                          # MCP server on stdio (default)
 uv run fpl-assistant-mcp --transport streamable-http --port 8765  # MCP server over HTTP
 ```
@@ -65,12 +68,17 @@ uv run fpl-assistant-mcp --transport streamable-http --port 8765  # MCP server o
   call.
 - Personal identifiers (entry id, league id) are never committed: they live in
   `~/.config/fpl-assistant/config.toml` or the environment.
-- The **authenticated read** is opt-in via `session_id` (env `FPL_SESSION_ID` or
-  config). `fpl.my_team` (GET `my-team/{id}/`) is the only endpoint that shows
-  your uncommitted squad before a deadline, and the only source of truth for
-  banked free transfers and chips. It is carried as the `sessionid` cookie in
-  `http._get_authed`, which skips the disk cache; a rejected cookie raises
-  `AuthError`. `analyze.fetch_squad` prefers it (`source: "my-team"`) and falls
-  back to the public picks otherwise. **Nothing here writes to the FPL API.**
-- The session cookie is a credential: keep it in config/env, never in the repo
-  or the cache.
+- The **authenticated read** is sign-in based: `fpl login` (Playwright) captures
+  the PingOne OIDC **refresh token** into `~/.config/fpl-assistant/tokens.json`;
+  `auth.py` exchanges it for a short-lived access token at
+  `account.premierleague.com/as/token`, rotates it on every exchange, and the
+  token is sent as the `X-API-Authorization: Bearer <access_token>` header (the
+  old `sessionid` cookie no longer authenticates the API). `fpl.my_team` (GET
+  `my-team/{id}/`) is the only endpoint that shows your uncommitted squad before
+  a deadline, and the only source of truth for banked free transfers and chips.
+  `http._get_authed` skips the disk cache and raises `AuthError` when the token
+  is missing or rejected. `analyze.fetch_squad` prefers the live read
+  (`source: "my-team"`) and falls back to the public picks otherwise. **Nothing
+  here writes to the FPL API.**
+- The refresh token is a credential: it lives only in `tokens.json` (mode 600)
+  or the `FPL_REFRESH_TOKEN` env seed, never in the repo or the cache.

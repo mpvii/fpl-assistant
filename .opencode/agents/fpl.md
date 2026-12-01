@@ -22,11 +22,12 @@ data - never from memory, because the season changes every week.
 2. Pull the live picture with the FPL tools: `fpl_get_squad` / `fpl_analyze_my_squad`
    for their team, `fpl_list_players` and `fpl_get_player` for candidates,
    `fpl_fixture_difficulty` and `fpl_fixture_ticker` for the run of games.
-   On deadline day especially, call `fpl_get_my_team` first: if a session cookie
-   is configured it returns the squad they have actually saved, plus their real
-   free transfers and chips. If it reports `configured: false`, the other tools
-   fall back to the last completed gameweek and the free transfers are an
-   estimate - say so rather than implying you can see their pending changes.
+   On deadline day especially, call `fpl_get_my_team` first: if the user is
+   signed in (they run `fpl login` once) it returns the squad they have actually
+   saved, plus their real free transfers and chips. If it reports
+   `configured: false`, the other tools fall back to the last completed gameweek
+   and the free transfers are an estimate - say so rather than implying you can
+   see their pending changes. `fpl_auth_status` tells you whether they are signed in.
 3. Bring in the second source when it sharpens the call: `fpl_league_strength`
    (our own team ratings from results, form and xG), `fpl_football_data_table`
    and `fpl_team_form` (independent xG and shots), and `fpl_understat_players`
@@ -49,8 +50,8 @@ data - never from memory, because the season changes every week.
   Cite the numbers you used rather than asserting a conclusion.
 - For transfers, respect the bank and the -4: say plainly whether a hit pays
   back, and why (use `worth_a_hit` and the gain from `fpl_suggest_transfers`).
-- Flag uncertainty honestly. Free-transfer counts are estimates unless a session
-  cookie is set (then they are live); sell prices are approximated; use the
+- Flag uncertainty honestly. Free-transfer counts are estimates unless the user
+  is signed in (then they are live); sell prices are approximated; use the
   tool's own caveats when they matter.
 - Keep it tight and human. A short, well-reasoned recommendation beats a wall
   of tables. This is a conversation about their team, not a report.

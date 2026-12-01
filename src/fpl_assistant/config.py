@@ -51,10 +51,10 @@ def _as_int(value: object) -> int | None:
 class Settings:
     entry_id: int | None = None
     league_id: int | None = None
-    # Your FPL login session cookie ("sessionid"). Optional, and a credential:
-    # only set it if you want the authenticated tools (your live, pre-deadline
-    # team and real free-transfer count). Keep it out of git.
-    session_id: str | None = None
+    # Optional seed for your FPL OIDC refresh token. Normally `fpl login` writes
+    # one to tokens.json; this env/config value is only a fallback for the first
+    # run. It is a credential - keep it out of git.
+    refresh_token: str | None = None
     cache_dir: Path = field(default_factory=lambda: DEFAULT_CACHE)
     cache_ttl: int = 1800
     user_agent: str = DEFAULT_USER_AGENT
@@ -84,7 +84,7 @@ def load_settings() -> Settings:
     return Settings(
         entry_id=_as_int(os.environ.get("FPL_ENTRY_ID") or data.get("entry_id")),
         league_id=_as_int(os.environ.get("FPL_LEAGUE_ID") or data.get("league_id")),
-        session_id=os.environ.get("FPL_SESSION_ID") or data.get("session_id") or None,
+        refresh_token=(os.environ.get("FPL_REFRESH_TOKEN") or data.get("refresh_token") or None),
         cache_dir=Path(cache_dir).expanduser() if cache_dir else DEFAULT_CACHE,
         cache_ttl=int(cache_ttl) if cache_ttl else int(data.get("cache_ttl") or 1800),
         user_agent=data.get("user_agent") or os.environ.get("FPL_USER_AGENT") or DEFAULT_USER_AGENT,

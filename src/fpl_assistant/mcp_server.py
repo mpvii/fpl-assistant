@@ -18,7 +18,7 @@ import os
 
 from mcp.server import MCPServer
 
-from . import analyze, footballdata, scout, state, strength, understat
+from . import analyze, auth, footballdata, scout, state, strength, understat
 from .config import load_settings
 from .fpl import (
     AuthError,
@@ -35,11 +35,11 @@ from .fpl import (
     teams_by_id,
 )
 
-_SESSION_HINT = (
-    "No FPL session cookie set. To read your live team before a deadline - and "
-    "your real free transfers and chips - copy the 'sessionid' cookie from a "
-    "logged-in fantasy.premierleague.com tab and set FPL_SESSION_ID (or "
-    "session_id in config.toml). It is a credential: keep it out of git."
+_AUTH_HINT = (
+    "Not signed in to FPL. Run `fpl login` once: it opens a browser, you log in "
+    "normally, and it stores a refresh token (in tokens.json, never in the repo) "
+    "that the tool rotates automatically from then on. Until then, the team tools "
+    "use your last completed gameweek and the free transfers are an estimate."
 )
 
 INSTRUCTIONS = """\
@@ -64,10 +64,10 @@ Ground rules when advising on a team:
   and say what would change your mind (injury news, price rise, rotation).
 - For transfers, respect the bank and any -4 hit; justify why a hit pays back.
 - Fetch the scout link or a press conference when a player's status is unclear.
-- Your live team: if a session cookie is set (FPL_SESSION_ID / session_id), the
-  team tools read your *authenticated*, pre-deadline squad with your real bank,
-  free transfers and chips, marked source/source: live. Call get_my_team to see
-  it explicitly. Without a cookie they fall back to your last completed gameweek,
+- Your live team: if you are signed in (run `fpl login` once), the team tools
+  read your *authenticated*, pre-deadline squad with your real bank, free
+  transfers and chips, marked source/source: live. Call get_my_team to see it
+  explicitly. When not signed in they fall back to your last completed gameweek,
   and the free transfers are an estimate - if the user tells you the real count,
   call set_state so every later tool uses the truth.
 
@@ -127,22 +127,17 @@ def _view(boot: dict, element: dict) -> dict:
     return player_view(element, teams_by_id(boot))
 
 
-def _session() -> str | None:
-    return load_settings().session_id
-
-
 async def _live_team(entry_id: int) -> tuple[dict | None, str | None]:
-    """Fetch the authenticated team if a session is set.
+    """Fetch the authenticated team if a credential is configured.
 
     Returns ``(data, None)`` on success and ``(None, reason)`` otherwise, where
     ``reason`` is ``unconfigured``, ``expired`` or ``unreachable``. Callers
     degrade to the public picks rather than failing.
     """
-    session_id = _session()
-    if not session_id:
+    if not auth.configured():
         return None, "unconfigured"
     try:
-        return await analyze.fetch_my_team(entry_id, session_id), None
+        return await analyze.fetch_my_team(entry_id), None
     except AuthError:
         return None, "expired"
     except FetchError:
@@ -193,6 +188,16 @@ async def status() -> dict:
         "manual_state": manual.as_dict(),
         "state_file": str(state.state_path()),
     }
+
+
+@mcp.tool()
+async def auth_status() -> dict:
+    """Whether you are signed in to FPL, and when the access token expires.
+
+    Never reveals the token itself. If ``configured`` is false, run ``fpl login``
+    to sign in; the team tools use public data until then.
+    """
+    return auth.status()
 
 
 def _gw(event: dict | None) -> dict | None:
@@ -421,9 +426,9 @@ async def fixture_ticker(horizon: int = 6, ascending: bool = True, limit: int = 
 async def get_entry(entry_id: int | None = None) -> dict:
     """Your manager summary: team name, overall rank, total points, bank and value.
 
-    With a session cookie set, the bank, value and free transfers come from your
-    live team and are marked ``source: live``; otherwise they are as of the last
-    deadline (``api``) or your recorded values.
+    With an FPL login (``fpl login``), the bank, value and free transfers come
+    from your live team and are marked ``source: live``; otherwise they are as of
+    the last deadline (``api``) or your recorded values.
     """
     eid = _resolve_entry(entry_id)
     info = await entry(eid)
@@ -472,23 +477,22 @@ async def get_my_team(entry_id: int | None = None) -> dict:
 
     The public API cannot show your squad until a gameweek has kicked off, so on
     deadline day this is the only way to see the 15 you have actually saved, plus
-    your real bank, free transfers, chips, captain and vice. It needs a session
-    cookie (``FPL_SESSION_ID`` or ``session_id`` in config.toml); without one it
-    returns ``configured: false`` and the other tools fall back to your last
-    completed gameweek.
+    your real bank, free transfers, chips, captain and vice. It needs an FPL
+    login (run ``fpl login`` once); without one it returns ``configured: false``
+    and the other tools fall back to your last completed gameweek.
     """
     eid = _resolve_entry(entry_id)
-    if not _session():
-        return {"configured": False, "entry_id": eid, "hint": _SESSION_HINT}
+    if not auth.configured():
+        return {"configured": False, "entry_id": eid, "hint": _AUTH_HINT}
     try:
-        data = await analyze.fetch_my_team(eid, _session())
+        data = await analyze.fetch_my_team(eid)
     except AuthError as exc:
         return {
             "configured": True,
             "ok": False,
-            "error": "session_rejected",
+            "error": "auth_rejected",
             "detail": str(exc),
-            "hint": _SESSION_HINT,
+            "hint": _AUTH_HINT,
         }
     except FetchError as exc:
         return {"configured": True, "ok": False, "error": "unreachable", "detail": str(exc)}
@@ -518,11 +522,11 @@ async def get_my_team(entry_id: int | None = None) -> dict:
 async def get_squad(entry_id: int | None = None, gameweek: int | None = None) -> dict:
     """Your current 15, with each player's live stats and captain/vice flags.
 
-    Uses the authenticated live team when a session is set (and no explicit
+    Uses the authenticated live team when you are signed in (and no explicit
     gameweek is given), so a deadline-day transfer shows up immediately.
     """
     eid = _resolve_entry(entry_id)
-    data = await analyze.fetch_squad(eid, gameweek, session_id=_session())
+    data = await analyze.fetch_squad(eid, gameweek)
     hist = data["entry_history"]
     live = data.get("source") == "my-team"
     bank, bank_source = _resolve_bank(round((hist.get("bank") or 0) / 10.0, 1), live=live)
@@ -544,7 +548,7 @@ async def get_squad(entry_id: int | None = None, gameweek: int | None = None) ->
 @mcp.tool()
 async def analyze_my_squad(entry_id: int | None = None, horizon: int = 5) -> dict:
     """The headline view of your team: best XI, formation, flags, fixtures, notes."""
-    return await analyze.analyze_squad(_resolve_entry(entry_id), horizon, session_id=_session())
+    return await analyze.analyze_squad(_resolve_entry(entry_id), horizon)
 
 
 @mcp.tool()
@@ -552,7 +556,7 @@ async def optimize_lineup(entry_id: int | None = None, horizon: int = 5) -> dict
     """Best valid starting XI, bench order, captain and vice for the next gameweek."""
     eid = _resolve_entry(entry_id)
     context = await analyze.load_context(horizon)
-    squad_data = await analyze.fetch_squad(eid, session_id=_session())
+    squad_data = await analyze.fetch_squad(eid)
     scorer = analyze.make_scorer(context["avg_fdr_by_team"])
     result = analyze.optimize_lineup(squad_data["squad"], scorer)
     result["gameweek"] = context["next_gameweek"] or context["current_gameweek"]
@@ -574,7 +578,7 @@ async def suggest_transfers(
     """
     eid = _resolve_entry(entry_id)
     context = await analyze.load_context(horizon)
-    squad_data = await analyze.fetch_squad(eid, session_id=_session())
+    squad_data = await analyze.fetch_squad(eid)
     live = squad_data.get("source") == "my-team"
     if bank is not None:
         resolved_bank, bank_source = bank, "override"
