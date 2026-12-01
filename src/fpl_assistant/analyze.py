@@ -310,11 +310,30 @@ def estimate_free_transfers(history: dict, cap: int = FT_CAP) -> int:
 # --------------------------------------------------------------------------- #
 # Squad analysis
 # --------------------------------------------------------------------------- #
-async def analyze_squad(entry_id: int, horizon: int = 5) -> dict:
-    context = await load_context(horizon)
-    squad_data = await fetch_squad(entry_id)
-    history = await entry_history(entry_id)
-    entry_info = await entry(entry_id)
+async def analyze_squad(
+    entry_id: int,
+    horizon: int = 5,
+    *,
+    context: dict | None = None,
+    squad_data: dict | None = None,
+    history: dict | None = None,
+    entry_info: dict | None = None,
+) -> dict:
+    """The headline squad review.
+
+    The fetches are shared: pass ``context`` / ``squad_data`` / ``history`` /
+    ``entry_info`` you already hold (e.g. the gameweek digest) so the XI and the
+    transfer ideas are computed from the *same* squad, rather than fetching it
+    twice and risking a different result between calls.
+    """
+    if context is None:
+        context = await load_context(horizon)
+    if squad_data is None:
+        squad_data = await fetch_squad(entry_id)
+    if history is None:
+        history = await entry_history(entry_id)
+    if entry_info is None:
+        entry_info = await entry(entry_id)
 
     avg = context["avg_fdr_by_team"]
     scorer = make_scorer(avg)

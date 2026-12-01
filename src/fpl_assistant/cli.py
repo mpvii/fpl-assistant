@@ -189,7 +189,14 @@ async def _run(args: argparse.Namespace) -> None:
     elif args.command == "draft-rosters":
         _print(await mcp_server.draft_rosters(args.league_id, args.entry_id, args.horizon))
     elif args.command == "digest":
-        _print(await mcp_server.gameweek_digest(args.which, args.horizon))
+        if args.fmt in ("md", "markdown") or args.out:
+            res = await mcp_server.gameweek_digest_markdown(args.which, args.horizon, args.out)
+            if res.get("path"):
+                print(f"wrote {res['path']}")
+            else:
+                print(res["markdown"])
+        else:
+            _print(await mcp_server.gameweek_digest(args.which, args.horizon))
     elif args.command == "page":
         _print(await scout.fetch_page_text(args.url, args.max_chars))
     else:  # pragma: no cover - argparse enforces known commands
@@ -327,6 +334,19 @@ def _build_parser() -> argparse.ArgumentParser:
     p_digest = sub.add_parser("digest", help="Gameweek digest for each of your teams")
     p_digest.add_argument("--which", choices=["all", "classic", "draft"], default="all")
     p_digest.add_argument("--horizon", type=int, default=5)
+    p_digest.add_argument(
+        "--format",
+        dest="fmt",
+        choices=["json", "markdown", "md"],
+        default="json",
+        help="json (default) or markdown for a readable document",
+    )
+    p_digest.add_argument(
+        "--out",
+        metavar="PATH",
+        default=None,
+        help="write the Markdown digest to PATH (implies --format markdown)",
+    )
 
     p_page = sub.add_parser("page", help="Fetch a page as text")
     p_page.add_argument("url")

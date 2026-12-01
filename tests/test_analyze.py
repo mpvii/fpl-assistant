@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from fpl_assistant import analyze
 from fpl_assistant.analyze import (
     FT_CAP,
     estimate_free_transfers,
@@ -74,3 +75,40 @@ def test_suggest_transfers_finds_a_better_option(squad):
         squad, [*squad, premium], avg_fdr_by_team={1: 3.0}, bank=0.0, limit=3
     )
     assert all(s["in"]["price"] <= s["out"]["price"] for s in result2["top_transfers"])
+
+
+async def test_analyze_squad_uses_provided_fetches(monkeypatch, squad):
+    """Passing the pieces in must skip the network, so the digest can share one fetch."""
+
+    def boom(*_args, **_kwargs):
+        raise AssertionError("analyze_squad should not fetch when the pieces are provided")
+
+    for name in ("load_context", "fetch_squad", "entry_history", "entry"):
+        monkeypatch.setattr(analyze, name, boom)
+
+    context = {"avg_fdr_by_team": {}}
+    squad_data = {
+        "squad": squad,
+        "source": "my-team",
+        "gameweek": 13,
+        "entry_history": {"bank": 0, "value": 0},
+        "free_transfers": 3,
+        "chips": [],
+    }
+    out = await analyze.analyze_squad(
+        1,
+        5,
+        context=context,
+        squad_data=squad_data,
+        history={"current": []},
+        entry_info={
+            "id": 1,
+            "name": "Test FC",
+            "player_first_name": "A",
+            "player_last_name": "B",
+        },
+    )
+
+    assert out["formation"]
+    assert out["squad_source"] == "my-team"
+    assert out["free_transfers"] == 3

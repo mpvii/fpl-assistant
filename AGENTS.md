@@ -21,6 +21,7 @@ src/fpl_assistant/     the Python package
   analyze.py           lineup, squad and transfer logic (pure, unit-tested)
   draft.py             FPL Draft client (separate, public API) + derived helpers
   draftstrategy.py     draft lineup, waiver and trade logic (pure, unit-tested)
+  digest.py            the gameweek digest rendered as Markdown (pure, unit-tested)
   mcp_server.py        the MCP tools (MCPServer from mcp>=2)
   cli.py               the `fpl` command for humans
 .opencode/

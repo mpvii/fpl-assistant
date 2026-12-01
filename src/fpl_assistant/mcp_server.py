@@ -15,12 +15,15 @@ from __future__ import annotations
 import argparse
 import difflib
 import os
+from datetime import UTC, datetime
+from pathlib import Path
 
 from mcp.server import MCPServer
 
 from . import (
     analyze,
     auth,
+    digest,
     draft,
     draftstrategy,
     footballdata,
@@ -1025,7 +1028,7 @@ async def draft_rosters(
 # Tool: gameweek digest - one call across your teams
 # --------------------------------------------------------------------------- #
 async def _classic_digest(horizon: int) -> dict:
-    """The classic gameweek digest, composed from the tools that already exist."""
+    """The classic digest: the headline squad review plus transfer ideas, one fetch."""
     settings = load_settings()
     if not settings.entry_id:
         return {
@@ -1034,12 +1037,31 @@ async def _classic_digest(horizon: int) -> dict:
         }
     eid = settings.entry_id
     try:
-        view = await analyze_my_squad(eid, horizon)
-        swaps = await suggest_transfers(eid, horizon, limit=3)
+        # Fetch once and share: the XI and the transfer ideas must come from the
+        # same squad (my-team can fall back to the public picks between calls).
+        context = await analyze.load_context(horizon)
+        squad_data = await analyze.fetch_squad(eid)
+        history = await entry_history(eid)
+        entry_info = await entry(eid)
+        view = await analyze.analyze_squad(
+            eid,
+            horizon,
+            context=context,
+            squad_data=squad_data,
+            history=history,
+            entry_info=entry_info,
+        )
+        swaps = analyze.suggest_transfers(
+            squad_data["squad"],
+            context["views"],
+            context["avg_fdr_by_team"],
+            bank=view.get("bank") or 0.0,
+            limit=3,
+        )
     except (AuthError, FetchError) as exc:
         return {"configured": True, "error": "unreachable", "detail": str(exc)}
 
-    boot = await bootstrap()
+    boot = context["bootstrap"]
     nxt = next_gameweek(boot) or current_gameweek(boot)
     manager = view.get("manager") or {}
     return {
@@ -1141,7 +1163,12 @@ async def build_gameweek_digest(which: str = "all", horizon: int = 5) -> dict:
         teams["draft"] = await _draft_digest(horizon)
     if not teams:
         raise ValueError("which must be one of: all, classic, draft")
-    return {"which": requested, "horizon": horizon, "teams": teams}
+    return {
+        "which": requested,
+        "horizon": horizon,
+        "generated_at": datetime.now(UTC).isoformat(),
+        "teams": teams,
+    }
 
 
 @mcp.tool()
@@ -1155,6 +1182,37 @@ async def gameweek_digest(which: str = "all", horizon: int = 5) -> dict:
     configured is reported as such rather than erroring.
     """
     return await build_gameweek_digest(which, horizon)
+
+
+@mcp.tool()
+async def gameweek_digest_markdown(
+    which: str = "all", horizon: int = 5, path: str | None = None
+) -> dict:
+    """The gameweek digest as a readable Markdown document.
+
+    The same content as ``gameweek_digest``, rendered for a human to read: a
+    section per team with the XI as a table, the flags, and the top moves
+    (transfers, waiver claims, trade ideas). Pass ``path`` to also write it to a
+    file - ``~`` is expanded and parent directories are created - and the
+    resolved path comes back alongside the text. It writes only the report; it
+    never touches your FPL account.
+    """
+    return await render_markdown_digest(which, horizon, path)
+
+
+async def render_markdown_digest(
+    which: str = "all", horizon: int = 5, path: str | None = None
+) -> dict:
+    """Render the digest to Markdown and optionally write it to ``path``."""
+    result = await build_gameweek_digest(which, horizon)
+    markdown = digest.to_markdown(result)
+    out: dict = {"which": result["which"], "horizon": horizon, "markdown": markdown}
+    if path:
+        target = Path(path).expanduser()
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(markdown, encoding="utf-8")
+        out["path"] = str(target.resolve())
+    return out
 
 
 def main() -> None:
