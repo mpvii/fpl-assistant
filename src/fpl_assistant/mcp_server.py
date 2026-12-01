@@ -35,8 +35,9 @@ INSTRUCTIONS = """\
 This server gives live Fantasy Premier League data and analysis.
 
 Data sources: the official FPL API (stats, xG/xA, prices, fixtures, scout
-fields), Understat (a second xG/xA source), and a page fetcher for scout
-articles and press conferences found with web search.
+fields), football-data.co.uk (an independent team xG/shots/form source), and a
+page fetcher for scout articles and press conferences found with web search.
+(Understat xG/xA/xGI is also wired in, but best-effort.)
 
 Ground rules when advising on a team:
 - Always prefer live tool data over memory; the season changes every week.

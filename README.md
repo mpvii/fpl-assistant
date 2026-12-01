@@ -98,11 +98,18 @@ Things you can say:
 The agent always states the gameweek and deadline, shows its reasoning, and
 recommends a primary option plus alternatives, not a single blind pick.
 
-> Want it in every project? Copy this repo's `opencode.json` `mcp.servers.fpl`
-> entry into your global `~/.config/opencode/opencode.json` with an absolute
-> `cwd` (the repo path), and copy `.opencode/agents` and `.opencode/skills` into
-> `~/.config/opencode/`. Project-local is the recommended default so your other
-> sessions are untouched.
+> Want it in **every** session? Run the installer - it adds the MCP server, the
+> agent and the skills to your global OpenCode config (and backs that config up
+> first):
+>
+> ```sh
+> bash scripts/install_global.sh
+> ```
+>
+> It is idempotent; re-run it after pulling changes. It never sets a global
+> default agent, so `fpl` stays opt-in per session (select it with Tab, or
+> `opencode run --agent fpl`). Project-local remains the default here so your
+> other sessions are untouched unless you run the installer.
 
 ## Using it from the shell
 
