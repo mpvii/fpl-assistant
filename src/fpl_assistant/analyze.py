@@ -1,15 +1,17 @@
 """Squad, lineup and transfer reasoning.
 
 The scoring model is deliberately simple and inspectable so you can argue with
-it. It leans on the FPL API's own expected-points fields and fixture difficulty,
-with form and underlying numbers (xG/xA per 90) as tie-breakers:
+it. It leans on the FPL API's own expected-points fields and our own fixture
+difficulty (:mod:`fpl_assistant.strength`), with form and underlying numbers
+(xG/xA per 90) as tie-breakers:
 
     score(p) = expected_points(p) * fixture_factor(team) + form_bonus(p)
 
 * ``expected_points`` prefers ``ep_next`` (FPL's own next-gameweek projection),
   falls back to ``ep_this`` then points-per-game.
 * ``fixture_factor`` nudges a player up when their next fixtures are easy
-  (difficulty below 3 on FPL's 2-5 scale) and down when they are hard.
+  (our difficulty below 3 on the 1-5 scale) and down when they are hard. The
+  difficulty is our own - results, form and xG - not FPL's laggy FDR.
 * ``form_bonus`` is a small additive term from recent form.
 
 Every function here takes plain dicts (the flattened player view from
@@ -20,9 +22,8 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
-from . import state
+from . import state, strength
 from .fpl import (
-    average_difficulty,
     bootstrap,
     current_gameweek,
     elements,
@@ -155,8 +156,12 @@ def _lineup_row(player: dict, scorer: Callable[[dict], float], tag: str) -> dict
 # --------------------------------------------------------------------------- #
 # Context: all players + fixtures + difficulty
 # --------------------------------------------------------------------------- #
-async def load_context(horizon: int = 5) -> dict:
-    """Fetch everything needed for analysis once: players, fixtures, FDR."""
+async def load_context(horizon: int = 5, *, use_second_source: bool = True) -> dict:
+    """Fetch everything needed for analysis once: players, fixtures, difficulty.
+
+    Difficulty is our own model (results + form + xG), not FPL's slow 1-5 rating;
+    the second source is used for xG but degrades silently if it is unavailable.
+    """
     boot = await bootstrap()
     fixtures_list = await fixtures()
     teams = teams_by_id(boot)
@@ -166,8 +171,24 @@ async def load_context(horizon: int = 5) -> dict:
     from_event = (nxt or cur or {"id": 1})["id"]
 
     views = [player_view(e, teams) for e in elements(boot)]
-    fdr_by_team = upcoming_by_team(fixtures_list, teams, from_event, horizon)
-    avg_by_team = {tid: average_difficulty(rows) for tid, rows in fdr_by_team.items()}
+
+    records = strength.team_records(fixtures_list)
+    strength.standings(records)
+    xg: dict[int, dict] = {}
+    if use_second_source:
+        try:
+            from . import footballdata
+
+            xg = strength.xg_by_team_id(await footballdata.team_table(), teams)
+        except Exception:  # noqa: BLE001 - the second source is best-effort
+            xg = {}
+    ratings = strength.team_ratings(records, xg)
+
+    fdr_by_team = {
+        tid: strength.fixture_rows(fixtures_list, teams, tid, from_event, records, ratings, horizon)
+        for tid in teams
+    }
+    avg_by_team = {tid: strength.average_difficulty(rows) for tid, rows in fdr_by_team.items()}
 
     return {
         "bootstrap": boot,
@@ -176,6 +197,10 @@ async def load_context(horizon: int = 5) -> dict:
         "views": views,
         "fdr_by_team": fdr_by_team,
         "avg_fdr_by_team": avg_by_team,
+        "fpl_fdr_by_team": upcoming_by_team(fixtures_list, teams, from_event, horizon),
+        "records": records,
+        "ratings": ratings,
+        "xg": xg,
         "from_event": from_event,
         "current_gameweek": cur,
         "next_gameweek": nxt,

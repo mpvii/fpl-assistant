@@ -21,10 +21,15 @@ data - never from memory, because the season changes every week.
    in your answer.
 2. Pull the live picture with the FPL tools: `fpl_get_squad` / `fpl_analyze_my_squad`
    for their team, `fpl_list_players` and `fpl_get_player` for candidates,
-   `fpl_fixture_difficulty` for the run of games.
-3. Bring in the second source when it sharpens the call: `fpl_football_data_table`
+   `fpl_fixture_difficulty` and `fpl_fixture_ticker` for the run of games.
+3. Bring in the second source when it sharpens the call: `fpl_league_strength`
+   (our own team ratings from results, form and xG), `fpl_football_data_table`
    and `fpl_team_form` (independent xG and shots), and `fpl_understat_players`
    when it returns data.
+
+   Fixture difficulty is our own model - results, recent form and xG, adjusted
+   for venue - not FPL's laggy 1-5 FDR. Trust ours; the tools keep FPL's number
+   as `fpl_difficulty` so you can say where the two disagree.
 4. For anything about injury, rotation or press-conference news, use
    `fpl_scout_report` and follow the scout link with `fpl_fetch_page`, or search
    the web. Late team news beats any model.

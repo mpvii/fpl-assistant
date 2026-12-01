@@ -13,21 +13,18 @@ import difflib
 
 from mcp.server import MCPServer
 
-from . import analyze, footballdata, scout, state, understat
+from . import analyze, footballdata, scout, state, strength, understat
 from .config import load_settings
 from .fpl import (
-    average_difficulty,
     bootstrap,
     current_gameweek,
     element_summary,
     elements,
     entry,
     entry_history,
-    fixtures,
     league_standings,
     next_gameweek,
     player_view,
-    team_fixture_difficulty,
     teams_by_id,
 )
 
@@ -38,6 +35,12 @@ Data sources: the official FPL API (stats, xG/xA, prices, fixtures, scout
 fields), football-data.co.uk (an independent team xG/shots/form source), and a
 page fetcher for scout articles and press conferences found with web search.
 (Understat xG/xA/xGI is also wired in, but best-effort.)
+
+Fixture difficulty is OUR OWN model, not FPL's laggy 1-5 rating: an opponent is
+rated from points per game, recent form and xG, then nudged for venue. Use
+fixture_difficulty for one team, fixture_ticker to compare every team's run, and
+league_strength for the ratings behind them. FPL's number is still returned as
+fpl_difficulty so you can see where the two disagree.
 
 Ground rules when advising on a team:
 - Always prefer live tool data over memory; the season changes every week.
@@ -255,7 +258,14 @@ async def get_player(player: str) -> dict:
 
 @mcp.tool()
 async def fixture_difficulty(team: str, horizon: int = 6) -> dict:
-    """Next N fixtures and average difficulty for a team (difficulty is FPL's 1-5)."""
+    """Next N fixtures for a team with OUR difficulty rating (not FPL's FDR).
+
+    We rate an opponent from results (points per game), recent form and xG, then
+    nudge for venue. ``difficulty`` is 1 (easy) to 5 (hard); ``attack_difficulty``
+    is how hard the fixture is for your attackers (opponent's defence) and
+    ``defence_difficulty`` for your defenders (opponent's attack).
+    ``fpl_difficulty`` is FPL's own number, shown for comparison.
+    """
     boot = await bootstrap()
     teams = teams_by_id(boot)
     match = next(
@@ -264,14 +274,100 @@ async def fixture_difficulty(team: str, horizon: int = 6) -> dict:
     )
     if not match:
         raise ValueError(f"No team matching '{team}'")
-    fixtures_list = await fixtures()
-    nxt = next_gameweek(boot) or current_gameweek(boot) or {"id": 1}
-    rows = team_fixture_difficulty(fixtures_list, teams, match["id"], nxt["id"], horizon)
+    context = await analyze.load_context(horizon)
+    rows = context["fdr_by_team"].get(match["id"], [])
     return {
         "team": match["name"],
-        "from_gameweek": nxt["id"],
+        "from_gameweek": context["from_event"],
         "fixtures": rows,
-        "average_difficulty": average_difficulty(rows),
+        "average_difficulty": strength.average_difficulty(rows),
+        "average_attack_difficulty": strength.average_difficulty(rows, "attack_difficulty"),
+        "average_defence_difficulty": strength.average_difficulty(rows, "defence_difficulty"),
+        "average_fpl_difficulty": strength.average_difficulty(rows, "fpl_difficulty"),
+        "method": (
+            "difficulty = opponent strength from points per game, last-5 form and "
+            "xG for/against, adjusted for venue, mapped to 1-5. Our own model."
+        ),
+    }
+
+
+@mcp.tool()
+async def league_strength() -> dict:
+    """Our team ratings: table position, form, attack, defence and overall strength.
+
+    Built from results, recent form and xG - independent of FPL's own ratings.
+    ``strength``, ``attack`` and ``defence`` are 0-1 (1 = strongest / best).
+    """
+    context = await analyze.load_context(horizon=1)
+    teams = context["teams"]
+    xg = context["xg"]
+    rows = []
+    for team_id, record in context["records"].items():
+        rate = context["ratings"].get(team_id, {})
+        rows.append(
+            {
+                "team": teams.get(team_id, {}).get("short_name"),
+                "team_name": teams.get(team_id, {}).get("name"),
+                "position": record.get("position"),
+                "played": record["played"],
+                "points": record["points"],
+                "ppg": record["ppg"],
+                "goal_diff": record["goal_diff"],
+                "form": record["form"],
+                "form_ppg": record["form_ppg"],
+                "xg_for_90": xg.get(team_id, {}).get("xg_for_90"),
+                "xg_against_90": xg.get(team_id, {}).get("xg_against_90"),
+                "attack": rate.get("attack"),
+                "defence": rate.get("defence"),
+                "strength": rate.get("strength"),
+            }
+        )
+    rows.sort(key=lambda r: r["strength"] if r["strength"] is not None else 0, reverse=True)
+    return {
+        "source": "results + form + xG (football-data.co.uk)",
+        "teams": rows,
+    }
+
+
+@mcp.tool()
+async def fixture_ticker(horizon: int = 6, ascending: bool = True, limit: int = 20) -> dict:
+    """Every team's average fixture difficulty over the next N games, easiest first.
+
+    ``average_difficulty`` is our own model; ``average_fpl_difficulty`` is FPL's,
+    shown for comparison. Flip ``ascending`` to see the hardest runs.
+    """
+    context = await analyze.load_context(horizon)
+    teams = context["teams"]
+    rows = []
+    for team_id, fixtures_rows in context["fdr_by_team"].items():
+        rows.append(
+            {
+                "team": teams.get(team_id, {}).get("short_name"),
+                "team_name": teams.get(team_id, {}).get("name"),
+                "average_difficulty": strength.average_difficulty(fixtures_rows),
+                "average_attack_difficulty": strength.average_difficulty(
+                    fixtures_rows, "attack_difficulty"
+                ),
+                "average_defence_difficulty": strength.average_difficulty(
+                    fixtures_rows, "defence_difficulty"
+                ),
+                "average_fpl_difficulty": strength.average_difficulty(
+                    fixtures_rows, "fpl_difficulty"
+                ),
+                "fixtures": [
+                    f"{row['opponent']} ({'H' if row['home'] else 'A'})" for row in fixtures_rows
+                ],
+            }
+        )
+    rows.sort(
+        key=lambda r: r["average_difficulty"] if r["average_difficulty"] is not None else 99,
+        reverse=not ascending,
+    )
+    return {
+        "horizon": horizon,
+        "from_gameweek": context["from_event"],
+        "ascending": ascending,
+        "teams": rows[:limit],
     }
 
 

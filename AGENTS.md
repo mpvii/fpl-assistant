@@ -11,6 +11,7 @@ src/fpl_assistant/     the Python package
   http.py              cached, polite HTTP (httpx)
   fpl.py               official FPL API + derived helpers
   footballdata.py      football-data.co.uk (xG, shots, form) - the 2nd source
+  strength.py          our own fixture difficulty (results, form, xG); pure
   understat.py         Understat xG/xA/xGI - best-effort, may return empty
   scout.py             scout fields + readable page text
   state.py             your recorded free transfers / bank (persists)
@@ -31,6 +32,10 @@ scripts/find_entry.py  find your entry id from a mini-league
 - Python 3.11+, `uv` for everything. `requires-python = ">=3.11"`.
 - Keep `analyze.py` pure: it takes plain dicts so it can be tested offline.
   Network access belongs in `fpl.py`, `footballdata.py`, `understat.py`, `scout.py`.
+- `strength.py` is pure too, and is the source of truth for fixture difficulty:
+  it rates opponents from results, form and xG. `analyze.load_context` feeds its
+  average into the scorer instead of FPL's 1-5 FDR (still returned as
+  `fpl_difficulty` for comparison). Keep it that way - FPL's FDR is laggy.
 - Every network failure degrades to cached/stale data or an empty result, never
   a crash mid-conversation.
 - The MCP SDK is **v2** (`from mcp.server import MCPServer`), not `FastMCP`.

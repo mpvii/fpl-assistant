@@ -33,6 +33,10 @@ ALIASES = {
     "tottenham": "spurs",
     "wolverhampton": "wolves",
     "nottinghamforest": "nottmforest",
+    "hull": "hullcity",
+    "coventry": "coventrycity",
+    "ipswich": "ipswichtown",
+    "manunited": "manutd",
 }
 
 

@@ -17,21 +17,8 @@ import asyncio
 import json
 from typing import Any
 
-from . import analyze, mcp_server, scout, state
-from .config import load_settings
-from .fpl import (
-    average_difficulty,
-    bootstrap,
-    current_gameweek,
-    elements,
-    entry,
-    fixtures,
-    league_standings,
-    next_gameweek,
-    player_view,
-    team_fixture_difficulty,
-    teams_by_id,
-)
+from . import mcp_server, scout, state
+from .fpl import bootstrap, elements, player_view, teams_by_id
 
 
 def _print(data: Any) -> None:
@@ -39,8 +26,6 @@ def _print(data: Any) -> None:
 
 
 async def _run(args: argparse.Namespace) -> None:
-    settings = load_settings()
-
     if args.command == "status":
         _print(await mcp_server.status())
     elif args.command == "state":
@@ -71,6 +56,10 @@ async def _run(args: argparse.Namespace) -> None:
         _print(await mcp_server.get_player(args.player))
     elif args.command == "fixtures":
         _print(await mcp_server.fixture_difficulty(args.team, args.horizon))
+    elif args.command == "ticker":
+        _print(await mcp_server.fixture_ticker(args.horizon, args.ascending, args.limit))
+    elif args.command == "strength":
+        _print(await mcp_server.league_strength())
     elif args.command == "table":
         _print(await mcp_server.football_data_table())
     elif args.command == "form":
@@ -97,18 +86,6 @@ async def _run(args: argparse.Namespace) -> None:
         _print(await scout.fetch_page_text(args.url, args.max_chars))
     else:  # pragma: no cover - argparse enforces known commands
         raise SystemExit(f"unknown command {args.command!r}")
-
-    _ = (
-        entry,
-        fixtures,
-        league_standings,
-        current_gameweek,
-        next_gameweek,
-        team_fixture_difficulty,
-        average_difficulty,
-        analyze,
-        settings,
-    )
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -138,9 +115,16 @@ def _build_parser() -> argparse.ArgumentParser:
     p_player = sub.add_parser("player", help="One player's detail")
     p_player.add_argument("player")
 
-    p_fix = sub.add_parser("fixtures", help="A team's upcoming fixtures")
+    p_fix = sub.add_parser("fixtures", help="A team's upcoming fixtures (our difficulty)")
     p_fix.add_argument("team")
     p_fix.add_argument("--horizon", type=int, default=6)
+
+    p_ticker = sub.add_parser("ticker", help="Every team's upcoming fixture difficulty")
+    p_ticker.add_argument("--horizon", type=int, default=6)
+    p_ticker.add_argument("--desc", action="store_false", dest="ascending", help="Hardest first")
+    p_ticker.add_argument("--limit", type=int, default=20)
+
+    sub.add_parser("strength", help="Our team ratings (results, form, xG)")
 
     sub.add_parser("table", help="Independent team table (football-data.co.uk)")
 

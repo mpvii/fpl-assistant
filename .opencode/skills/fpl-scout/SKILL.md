@@ -27,6 +27,12 @@ is saying.
 
 ## A second statistical opinion
 
+- `fpl_league_strength` - our own team ratings: table position, form, attack,
+  defence and overall strength, built from results and xG. Use it to judge
+  whether a team is actually good or just riding variance.
+- `fpl_fixture_ticker` and `fpl_fixture_difficulty` - our own fixture difficulty
+  (results + form + xG). The ticker ranks every team's run; the per-team view
+  splits it into attack/defence difficulty.
 - `fpl_football_data_table` and `fpl_team_form` - independent team strength:
   points, goals, xG for/against, shots on target and recent form from
   football-data.co.uk. Good for "is this team actually good, or just lucky?"

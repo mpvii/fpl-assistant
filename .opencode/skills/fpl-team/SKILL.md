@@ -45,7 +45,14 @@ every step every time.
 
 ## 5. Bring in a second opinion
 
-- `fpl_fixture_difficulty` for the run of games around each candidate.
+- `fpl_fixture_difficulty` for the run of games around each candidate. The
+  difficulty is **our own model** (results, recent form and xG, adjusted for
+  venue), not FPL's 1-5 FDR; `fpl_difficulty` is FPL's number for comparison.
+  Trust ours, and say where they disagree.
+- `fpl_fixture_ticker` to compare every team's run at once - find the clubs with
+  the easy games before you shop.
+- `fpl_league_strength` for the ratings behind the difficulty (position, form,
+  attack, defence, strength), useful for arguing a call.
 - `fpl_team_form` / `fpl_football_data_table` for independent xG and shots.
 - `fpl_understat_players` for xG/xA/xGI per player, when it returns data.
 
