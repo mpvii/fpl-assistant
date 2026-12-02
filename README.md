@@ -74,6 +74,13 @@ cd fpl-assistant
 uv sync
 ```
 
+Versions are tagged; see [Releases](https://github.com/mpvii/fpl-assistant/releases).
+To pin one, clone its tag:
+
+```sh
+git clone --branch v0.1.0 https://github.com/mpvii/fpl-assistant.git
+```
+
 ### Find your FPL entry id
 
 Your entry (team) id is the number in your team's URL:
