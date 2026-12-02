@@ -54,7 +54,7 @@ class Settings:
     # FPL Draft is a separate game with its own ids. league_id is the number in
     # draft.premierleague.com/league/<ID>/standings; entry_id is your draft team
     # id. Either way, draft_team_name lets us find your entry by name within a
-    # league (e.g. "Hall not Gay").
+    # league (e.g. "Sample Draft FC").
     draft_league_id: int | None = None
     draft_entry_id: int | None = None
     draft_team_name: str | None = None

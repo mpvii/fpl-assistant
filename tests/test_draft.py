@@ -36,10 +36,10 @@ DETAILS = {
         {
             "entry_id": 100,
             "id": 11,
-            "entry_name": "Hall not Gay",
+            "entry_name": "Sample Draft FC",
             "waiver_pick": 4,
-            "player_first_name": "Mark",
-            "player_last_name": "Porter",
+            "player_first_name": "Alex",
+            "player_last_name": "Morgan",
         },
         {
             "entry_id": 200,
@@ -122,7 +122,7 @@ def test_standings_map_keys_by_league_entry():
 
 def test_resolve_entry_id_by_id_team_and_errors():
     assert draft.resolve_entry_id(DETAILS, 100) == 100
-    assert draft.resolve_entry_id(DETAILS, team_name="hall not gay") == 100
+    assert draft.resolve_entry_id(DETAILS, team_name="sample draft fc") == 100
     assert draft.resolve_entry_id(DETAILS, team_name="Rivals") == 200
     with pytest.raises(ValueError):
         draft.resolve_entry_id(DETAILS, team_name="Nobody")

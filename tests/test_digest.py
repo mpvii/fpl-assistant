@@ -60,8 +60,8 @@ CLASSIC = {
     "configured": True,
     "kind": "classic",
     "entry_id": 1,
-    "team_name": "Behind Closed Dorgus",
-    "manager": "Mark Porter",
+    "team_name": "Sample FC",
+    "manager": "Alex Morgan",
     "gameweek": 13,
     "deadline": "2026-12-01T18:30:00Z",
     "squad_gameweek": 13,
@@ -107,10 +107,10 @@ CLASSIC = {
 DRAFT = {
     "configured": True,
     "kind": "draft",
-    "league": {"id": 19380, "name": "Draught Excluders"},
-    "entry_id": 104433,
-    "team_name": "Hall not Gay",
-    "manager": "Mark Porter",
+    "league": {"id": 12345, "name": "Sample League"},
+    "entry_id": 1234567,
+    "team_name": "Sample Draft FC",
+    "manager": "Alex Morgan",
     "gameweek": 13,
     "deadline": "2026-12-01T18:30:00Z",
     "waivers_time": "2026-11-30T18:30:00Z",
@@ -135,7 +135,7 @@ DRAFT = {
     ],
     "trade_ideas": [
         {
-            "with": "Benneys Boys",
+            "with": "Rivals FC",
             "position": "FWD",
             "you_receive": {"name": "Muniz"},
             "you_give": {"name": "Welbeck"},
@@ -160,14 +160,14 @@ def test_markdown_has_a_section_per_team():
     md = digest_md.to_markdown(WHOLE)
 
     assert md.startswith("# FPL gameweek digest")
-    assert "Behind Closed Dorgus — classic" in md
-    assert "Hall not Gay — draft" in md
+    assert "Sample FC — classic" in md
+    assert "Sample Draft FC — draft" in md
     # The XI table carries the captain tag and a price.
     assert "| Wirtz |" in md and "| C |" in md
     # The moves are rendered, with the money delta spelled out.
     assert "Mbeumo → Alysson" in md and "frees £2.8m" in md
     assert "+ Emegha (FWD)" in md and "Welbeck" in md
-    assert "With Benneys Boys" in md and "Muniz is spare for you." in md
+    assert "With Rivals FC" in md and "Muniz is spare for you." in md
     # Flags are spelled out, not left as a status letter.
     assert "Suspended until 5 Dec" in md and "doubtful" in md
 

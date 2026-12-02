@@ -69,7 +69,7 @@ rather than failing, so a flaky upstream never derails a team-selection chat.
 ## Setup
 
 ```sh
-git clone git@github.com:mpvii/fpl-assistant.git
+git clone https://github.com/mpvii/fpl-assistant.git
 cd fpl-assistant
 uv sync
 ```
